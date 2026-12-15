@@ -10,6 +10,7 @@ use eframe::egui::{
 
 use crate::{
     editor::Editor,
+    editor_search::Panel,
     language::Language,
     runner,
     terminal::Terminal,
@@ -296,7 +297,7 @@ impl Studio {
         let Some(index) = self.selected_index() else {
             return;
         };
-        if self.documents[index].language == Language::Plain {
+        if !self.documents[index].language.is_runnable() {
             self.error("Choose C, C++, Python, or Rust in the language picker before running.");
             return;
         }
@@ -307,7 +308,7 @@ impl Studio {
         }
         let document = &self.documents[index];
         let Some(path) = &document.path else { return };
-        if document.language == Language::Plain {
+        if !document.language.is_runnable() {
             self.error("Save the file with a C, C++, Python, or Rust extension to run it.");
             return;
         }
@@ -348,6 +349,28 @@ impl Studio {
         }
         if terminal_focused {
             return;
+        }
+        if self.selected.is_some() {
+            if self.editor.search.visible() && trigger(Modifiers::NONE, Key::Escape) {
+                self.editor.close_search();
+            } else if trigger(Modifiers::COMMAND | Modifiers::ALT, Key::F)
+                || trigger(
+                    if cfg!(target_os = "macos") {
+                        Modifiers::CTRL
+                    } else {
+                        Modifiers::COMMAND
+                    },
+                    Key::H,
+                )
+            {
+                self.editor.search.open(Panel::Replace);
+            } else if trigger(Modifiers::COMMAND, Key::F)
+                || (!self.editor.search.visible() && trigger(Modifiers::NONE, Key::F3))
+            {
+                self.editor.search.open(Panel::Find);
+            } else if trigger(Modifiers::COMMAND, Key::G) {
+                self.editor.search.open(Panel::GoTo);
+            }
         }
         if trigger(Modifiers::COMMAND, Key::N) {
             self.new_document(Language::Plain);
@@ -434,6 +457,27 @@ impl Studio {
                             }
                         }
                     });
+                    ui.menu_button("View", |ui| {
+                        if ui
+                            .checkbox(&mut self.editor.show_minimap, "Minimap")
+                            .changed()
+                        {
+                            ui.close();
+                        }
+                        if self.selected.is_some() {
+                            ui.separator();
+                            for (label, panel) in [
+                                ("Find…", Panel::Find),
+                                ("Replace…", Panel::Replace),
+                                ("Go to Line…", Panel::GoTo),
+                            ] {
+                                if ui.button(label).clicked() {
+                                    self.editor.search.open(panel);
+                                    ui.close();
+                                }
+                            }
+                        }
+                    });
                     if theme::button(
                         ui,
                         Icon::Folder,
@@ -448,7 +492,7 @@ impl Studio {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         let can_run = self
                             .selected_index()
-                            .is_some_and(|index| self.documents[index].language != Language::Plain);
+                            .is_some_and(|index| self.documents[index].language.is_runnable());
                         let label = if ui.available_width() > 265.0 {
                             "Run"
                         } else {
@@ -953,7 +997,7 @@ impl Studio {
                         ui.add_space(12.0);
                         ui.label(theme::eyebrow("START FROM A TEMPLATE"));
                         ui.horizontal_wrapped(|ui| {
-                            for language in Language::ALL.into_iter().skip(1) {
+                            for language in Language::RUNNABLE {
                                 if ui
                                     .add_sized(
                                         [85.0, 30.0],

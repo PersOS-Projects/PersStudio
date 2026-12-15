@@ -67,6 +67,8 @@ pub enum Icon {
     Panel,
     Plus,
     Stop,
+    Up,
+    Down,
 }
 
 pub fn draw(ui: &Ui, rect: Rect, icon: Icon, color: Color32) {
@@ -158,6 +160,8 @@ pub fn draw(ui: &Ui, rect: Rect, icon: Icon, color: Color32) {
             path(&[(10.0, 4.5), (10.0, 15.5)]);
             path(&[(4.5, 10.0), (15.5, 10.0)]);
         }
+        Icon::Up => path(&[(5.0, 12.5), (10.0, 7.5), (15.0, 12.5)]),
+        Icon::Down => path(&[(5.0, 7.5), (10.0, 12.5), (15.0, 7.5)]),
         Icon::Stop => {
             painter.rect_filled(Rect::from_min_max(at(5.2, 5.2), at(14.8, 14.8)), 1, color);
         }
@@ -216,6 +220,10 @@ pub fn language_color(language: crate::language::Language) -> Color32 {
         Language::Cpp => Color32::from_rgb(180, 161, 241),
         Language::Python => Color32::from_rgb(240, 210, 115),
         Language::Rust => Color32::from_rgb(244, 159, 126),
+        Language::Json => Color32::from_rgb(226, 203, 140),
+        Language::Yaml => Color32::from_rgb(205, 157, 223),
+        Language::Toml => Color32::from_rgb(227, 168, 129),
+        Language::Properties => Color32::from_rgb(138, 197, 194),
     }
 }
 
@@ -227,6 +235,10 @@ pub fn language_tag(ui: &Ui, rect: Rect, language: crate::language::Language) {
         Language::Cpp => "C++",
         Language::Python => "PY",
         Language::Rust => "RS",
+        Language::Json => "{}",
+        Language::Yaml => "YML",
+        Language::Toml => "TML",
+        Language::Properties => "CFG",
     };
     let color = language_color(language);
     ui.painter()

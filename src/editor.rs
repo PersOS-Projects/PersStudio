@@ -9,8 +9,9 @@ use eframe::egui::{
 use syntect::{highlighting::ThemeSet, parsing::SyntaxSet, util::LinesWithEndings};
 
 use crate::{
+    editor_search::{Action, Search},
     language::{self, Language, Suggestion},
-    theme,
+    minimap, theme,
     workspace::Document,
 };
 
@@ -25,8 +26,17 @@ struct Highlighting {
 impl Default for Highlighting {
     fn default() -> Self {
         let mut themes = ThemeSet::load_defaults().themes;
+        let mut syntaxes = SyntaxSet::load_defaults_newlines().into_builder();
+        syntaxes.add(
+            syntect::parsing::SyntaxDefinition::load_from_str(
+                include_str!("syntaxes/TOML.sublime-syntax"),
+                true,
+                None,
+            )
+            .expect("bundled TOML syntax"),
+        );
         Self {
-            syntaxes: SyntaxSet::load_defaults_newlines(),
+            syntaxes: syntaxes.build(),
             theme: themes
                 .remove("base16-ocean.dark")
                 .expect("bundled syntax theme"),
@@ -78,21 +88,119 @@ impl Highlighting {
     }
 }
 
-#[derive(Default)]
 pub struct Editor {
     highlighting: Highlighting,
     selected: usize,
     expanded: Option<(u64, usize)>,
     dismissed: Option<(u64, usize)>,
     previous: Option<(u64, usize)>,
+    pub search: Search,
+    pub show_minimap: bool,
+    scroll_to: Option<(u64, f32)>,
+    search_action: Option<Action>,
+}
+
+impl Default for Editor {
+    fn default() -> Self {
+        Self {
+            highlighting: Highlighting::default(),
+            selected: 0,
+            expanded: None,
+            dismissed: None,
+            previous: None,
+            search: Search::default(),
+            show_minimap: true,
+            scroll_to: None,
+            search_action: None,
+        }
+    }
 }
 
 impl Editor {
+    pub fn close_search(&mut self) {
+        self.search_action = Some(self.search.close());
+    }
+
     pub fn show(&mut self, ui: &mut Ui, document: &mut Document, other_text: &[&str], focus: bool) {
         let id = egui::Id::new(("editor", document.id));
-        if focus {
+        if focus && !self.search.visible() {
             ui.memory_mut(|memory| memory.request_focus(id));
         }
+        let mut jump = None;
+        let action = self
+            .search_action
+            .take()
+            .or_else(|| self.search.show(ui, document));
+        if let Some(action) = action {
+            match action {
+                Action::Jump(caret) => jump = Some(caret),
+                Action::GoTo(caret) => {
+                    set_selection(ui.ctx(), id, caret..caret);
+                    jump = Some(caret);
+                }
+                Action::Replace { text, chars } => {
+                    let mut state = TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
+                    let previous = state.cursor.char_range().unwrap_or_default();
+                    let mut undo = state.undoer();
+                    undo.add_undo(&(previous, document.text.clone()));
+                    document.text = text;
+                    let selection = cursor_range(chars.clone());
+                    undo.add_undo(&(selection, document.text.clone()));
+                    state.set_undoer(undo);
+                    state.cursor.set_char_range(Some(selection));
+                    state.store(ui.ctx(), id);
+                    jump = Some(chars.start);
+                }
+                Action::Close(selection) => {
+                    if let Some(selection) = selection {
+                        jump = Some(selection.start);
+                        set_selection(ui.ctx(), id, selection);
+                    } else {
+                        ui.memory_mut(|memory| memory.request_focus(id));
+                    }
+                }
+            }
+        }
+        let width = ui.available_width();
+        let height = ui.available_height();
+        let show_minimap = self.show_minimap && width >= 340.0;
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            let code_width = if show_minimap {
+                width - minimap::WIDTH
+            } else {
+                width
+            };
+            let view = ui
+                .allocate_ui_with_layout(
+                    Vec2::new(code_width, height),
+                    Layout::top_down(egui::Align::Min),
+                    |ui| self.code(ui, document, other_text, jump),
+                )
+                .inner;
+            if show_minimap
+                && let Some(offset) = minimap::show(
+                    ui,
+                    &view.inner,
+                    view.inner_rect.height(),
+                    view.content_size.y,
+                    view.state.offset.y,
+                )
+            {
+                self.scroll_to = Some((document.id, offset));
+                ui.ctx().request_repaint();
+            }
+        });
+    }
+
+    fn code(
+        &mut self,
+        ui: &mut Ui,
+        document: &mut Document,
+        other_text: &[&str],
+        jump: Option<usize>,
+    ) -> egui::scroll_area::ScrollAreaOutput<Arc<egui::Galley>> {
+        let id = egui::Id::new(("editor", document.id));
         if ui.memory(|memory| memory.has_focus(id)) {
             self.handle_keys(ui.ctx(), id, document, other_text);
         }
@@ -111,101 +219,141 @@ impl Editor {
         let width = ui.available_width();
         let previous_line_column = document.line_column;
         let mut popup = None;
-        ScrollArea::both()
-            .id_salt(id)
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                ui.spacing_mut().item_spacing.x = 0.0;
-                ui.horizontal_top(|ui| {
-                    let (gutter, _) = ui.allocate_exact_size(
-                        Vec2::new(
-                            gutter_width,
-                            height.max(PADDING * 2.0 + line_count as f32 * line_height),
+        let mut scrolling = ScrollArea::both().id_salt(id).auto_shrink([false, false]);
+        if let Some((scroll_document, offset)) = self.scroll_to.take()
+            && scroll_document == document.id
+        {
+            scrolling = scrolling.vertical_scroll_offset(offset);
+        }
+        let view = scrolling.show(ui, |ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            ui.horizontal_top(|ui| {
+                let (gutter, _) = ui.allocate_exact_size(
+                    Vec2::new(
+                        gutter_width,
+                        height.max(PADDING * 2.0 + line_count as f32 * line_height),
+                    ),
+                    egui::Sense::hover(),
+                );
+                let mut layouter = |ui: &Ui, buffer: &dyn egui::TextBuffer, _: f32| {
+                    self.highlighting
+                        .layout(ui, buffer.as_str(), language, &format)
+                };
+                let line_background = ui.painter().add(egui::Shape::Noop);
+                let output = TextEdit::multiline(&mut document.text)
+                    .id(id)
+                    .code_editor()
+                    .cursor_at_end(false)
+                    .frame(false)
+                    .lock_focus(true)
+                    .margin(egui::Margin::symmetric(PADDING as i8, PADDING as i8))
+                    .desired_width((width - gutter_width - PADDING * 2.0 - 8.0).max(64.0))
+                    .desired_rows(((height - PADDING * 2.0) / line_height).max(1.0) as usize)
+                    .font(font.clone())
+                    .layouter(&mut layouter)
+                    .show(ui);
+                if let Some(caret) = jump {
+                    let target = output
+                        .galley
+                        .pos_from_cursor(CCursor::new(caret))
+                        .translate(output.galley_pos.to_vec2());
+                    ui.scroll_to_rect(target.expand(6.0), Some(egui::Align::Center));
+                }
+                if let Some(range) = output.cursor_range {
+                    let caret = range.primary.index;
+                    let before = &document.text[..language::byte_index(&document.text, caret)];
+                    let line = before.bytes().filter(|&byte| byte == b'\n').count() + 1;
+                    let column = before
+                        .rsplit('\n')
+                        .next()
+                        .unwrap_or_default()
+                        .chars()
+                        .count()
+                        + 1;
+                    document.line_column = (line, column);
+                    if output.response.has_focus() {
+                        let cursor = output
+                            .galley
+                            .pos_from_cursor(range.primary)
+                            .translate(output.galley_pos.to_vec2());
+                        if jump.is_none()
+                            && previous_line_column != document.line_column
+                            && !ui.clip_rect().contains_rect(cursor.expand(7.0))
+                        {
+                            ui.scroll_to_rect(cursor.expand(12.0), None);
+                        }
+                        if !self.search.visible()
+                            && range.is_empty()
+                            && ui.clip_rect().contains(cursor.center())
+                        {
+                            popup = Some((caret, cursor.left_bottom()));
+                        }
+                    }
+                    if output.response.changed() {
+                        self.selected = 0;
+                        self.dismissed = None;
+                    }
+                }
+                let painter = ui.painter();
+                let active_row = output
+                    .galley
+                    .rows
+                    .get(document.line_column.0.saturating_sub(1));
+                if let Some(row) = active_row {
+                    let y = output.galley_pos.y + row.pos.y;
+                    let background = egui::Rect::from_min_max(
+                        egui::pos2(gutter.right() + 1.0, y),
+                        egui::pos2(ui.clip_rect().right(), y + row.size.y),
+                    );
+                    painter.set(
+                        line_background,
+                        egui::Shape::rect_filled(
+                            background,
+                            0,
+                            theme::SURFACE.gamma_multiply(0.55),
                         ),
-                        egui::Sense::hover(),
                     );
-                    let mut layouter = |ui: &Ui, buffer: &dyn egui::TextBuffer, _: f32| {
-                        self.highlighting
-                            .layout(ui, buffer.as_str(), language, &format)
+                }
+                self.search
+                    .paint(painter, document, &output.galley, output.galley_pos);
+                painter.rect_filled(gutter, 0, theme::SIDEBAR);
+                painter.line_segment(
+                    [gutter.right_top(), gutter.right_bottom()],
+                    egui::Stroke::new(1.0_f32, theme::LINE),
+                );
+                let start_y = output.galley_pos.y;
+                let first = ((ui.clip_rect().top() - start_y) / line_height)
+                    .floor()
+                    .max(0.0) as usize;
+                let last = ((ui.clip_rect().bottom() - start_y) / line_height)
+                    .ceil()
+                    .max(0.0) as usize;
+                for index in first..last.min(line_count) {
+                    let pos = egui::pos2(
+                        gutter.right() - 13.0,
+                        start_y + (index as f32 + 0.5) * line_height,
+                    );
+                    let color = if index + 1 == document.line_column.0 {
+                        theme::MINT
+                    } else {
+                        theme::DIM
                     };
-                    let output = TextEdit::multiline(&mut document.text)
-                        .id(id)
-                        .code_editor()
-                        .frame(false)
-                        .lock_focus(true)
-                        .margin(egui::Margin::symmetric(PADDING as i8, PADDING as i8))
-                        .desired_width((width - gutter_width - PADDING * 2.0 - 8.0).max(64.0))
-                        .desired_rows(((height - PADDING * 2.0) / line_height).max(1.0) as usize)
-                        .font(font.clone())
-                        .layouter(&mut layouter)
-                        .show(ui);
-                    if let Some(range) = output.cursor_range {
-                        let caret = range.primary.index;
-                        let before = &document.text[..language::byte_index(&document.text, caret)];
-                        let line = before.bytes().filter(|&byte| byte == b'\n').count() + 1;
-                        let column = before
-                            .rsplit('\n')
-                            .next()
-                            .unwrap_or_default()
-                            .chars()
-                            .count()
-                            + 1;
-                        document.line_column = (line, column);
-                        if output.response.has_focus() {
-                            let cursor = output
-                                .galley
-                                .pos_from_cursor(range.primary)
-                                .translate(output.galley_pos.to_vec2());
-                            if previous_line_column != document.line_column
-                                && !ui.clip_rect().contains_rect(cursor.expand(7.0))
-                            {
-                                ui.scroll_to_rect(cursor.expand(12.0), None);
-                            }
-                            if range.is_empty() && ui.clip_rect().contains(cursor.center()) {
-                                popup = Some((caret, cursor.left_bottom()));
-                            }
-                        }
-                        if output.response.changed() {
-                            self.selected = 0;
-                            self.dismissed = None;
-                        }
-                    }
-                    let painter = ui.painter();
-                    painter.rect_filled(gutter, 0, theme::SIDEBAR);
-                    painter.line_segment(
-                        [gutter.right_top(), gutter.right_bottom()],
-                        egui::Stroke::new(1.0_f32, theme::LINE),
+                    painter.text(
+                        pos,
+                        Align2::RIGHT_CENTER,
+                        (index + 1).to_string(),
+                        FontId::monospace(12.0),
+                        color,
                     );
-                    let start_y = output.galley_pos.y;
-                    let first = ((ui.clip_rect().top() - start_y) / line_height)
-                        .floor()
-                        .max(0.0) as usize;
-                    let last = ((ui.clip_rect().bottom() - start_y) / line_height)
-                        .ceil()
-                        .max(0.0) as usize;
-                    for index in first..last.min(line_count) {
-                        let pos = egui::pos2(
-                            gutter.right() - 13.0,
-                            start_y + (index as f32 + 0.5) * line_height,
-                        );
-                        let color = if index + 1 == document.line_column.0 {
-                            theme::MINT
-                        } else {
-                            theme::DIM
-                        };
-                        painter.text(
-                            pos,
-                            Align2::RIGHT_CENTER,
-                            (index + 1).to_string(),
-                            FontId::monospace(12.0),
-                            color,
-                        );
-                    }
-                });
-            });
+                }
+                output.galley
+            })
+            .inner
+        });
         if let Some((caret, position)) = popup {
             self.show_completion(ui.ctx(), id, document, other_text, caret, position);
         }
+        view
     }
 
     fn handle_keys(
@@ -436,6 +584,49 @@ impl Editor {
             self.set_caret(ctx, id, document, &mut state, undo, caret);
             ctx.memory_mut(|memory| memory.request_focus(id));
             ctx.request_repaint();
+        }
+    }
+}
+
+fn cursor_range(chars: std::ops::Range<usize>) -> CCursorRange {
+    CCursorRange::two(CCursor::new(chars.start), CCursor::new(chars.end))
+}
+
+fn set_selection(ctx: &Context, id: egui::Id, chars: std::ops::Range<usize>) {
+    let mut state = TextEdit::load_state(ctx, id).unwrap_or_default();
+    state.cursor.set_char_range(Some(cursor_range(chars)));
+    state.store(ctx, id);
+    ctx.memory_mut(|memory| memory.request_focus(id));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn config_languages_have_working_syntax_grammars() {
+        let highlighting = Highlighting::default();
+        for (language, sample) in [
+            (Language::Json, "{\"enabled\": true}\n"),
+            (Language::Yaml, "enabled: true\n"),
+            (Language::Toml, "enabled = true\n"),
+            (Language::Properties, "server-port=25565\n"),
+        ] {
+            let syntax = highlighting
+                .syntaxes
+                .find_syntax_by_extension(language.extension())
+                .unwrap();
+            let mut parser = syntect::easy::HighlightLines::new(syntax, &highlighting.theme);
+            let tokens = parser
+                .highlight_line(sample, &highlighting.syntaxes)
+                .unwrap();
+            assert!(
+                tokens
+                    .windows(2)
+                    .any(|pair| pair[0].0.foreground != pair[1].0.foreground),
+                "{} did not apply any syntax colors",
+                language.name()
+            );
         }
     }
 }

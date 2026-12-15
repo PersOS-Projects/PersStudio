@@ -1,0 +1,53 @@
+%YAML 1.2
+---
+name: TOML
+file_extensions: [toml]
+scope: source.toml
+contexts:
+  main:
+    - match: '#.*$'
+      scope: comment.line.number-sign.toml
+    - match: '^\s*\[\[?[^\]\n]+\]\]?'
+      scope: entity.name.section.toml
+    - match: '([A-Za-z0-9_\-]+)\s*(?==|\.)'
+      scope: variable.other.key.toml
+    - match: '"""'
+      scope: punctuation.definition.string.begin.toml
+      push: multiline-basic
+    - match: "'''"
+      scope: punctuation.definition.string.begin.toml
+      push: multiline-literal
+    - match: '"'
+      scope: punctuation.definition.string.begin.toml
+      push: basic
+    - match: "'[^'\n]*'"
+      scope: string.quoted.single.toml
+    - match: '\b(true|false)\b'
+      scope: constant.language.boolean.toml
+    - match: '\b\d{4}-\d{2}-\d{2}(?:[Tt ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:[Zz]|[+-]\d{2}:\d{2})?)?\b'
+      scope: constant.other.date.toml
+    - match: '(?<![\w.])[+-]?(?:inf|nan|0[xX][0-9A-Fa-f_]+|0[oO][0-7_]+|0[bB][01_]+|[0-9][0-9_]*(?:\.[0-9][0-9_]*)?(?:[eE][+-]?[0-9][0-9_]*)?)\b'
+      scope: constant.numeric.toml
+    - match: '[=,{}\[\]]'
+      scope: punctuation.separator.toml
+  basic:
+    - meta_scope: string.quoted.double.toml
+    - match: '\\(?:[btnfr"\\]|u[0-9A-Fa-f]{4}|U[0-9A-Fa-f]{8})'
+      scope: constant.character.escape.toml
+    - match: '"'
+      scope: punctuation.definition.string.end.toml
+      pop: true
+    - match: '$'
+      pop: true
+  multiline-basic:
+    - meta_scope: string.quoted.double.toml
+    - match: '\\.'
+      scope: constant.character.escape.toml
+    - match: '"""'
+      scope: punctuation.definition.string.end.toml
+      pop: true
+  multiline-literal:
+    - meta_scope: string.quoted.single.toml
+    - match: "'''"
+      scope: punctuation.definition.string.end.toml
+      pop: true

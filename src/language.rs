@@ -8,10 +8,29 @@ pub enum Language {
     Cpp,
     Python,
     Rust,
+    Json,
+    Yaml,
+    Toml,
+    Properties,
 }
 
 impl Language {
-    pub const ALL: [Self; 5] = [Self::Plain, Self::C, Self::Cpp, Self::Python, Self::Rust];
+    pub const ALL: [Self; 9] = [
+        Self::Plain,
+        Self::C,
+        Self::Cpp,
+        Self::Python,
+        Self::Rust,
+        Self::Json,
+        Self::Yaml,
+        Self::Toml,
+        Self::Properties,
+    ];
+    pub const RUNNABLE: [Self; 4] = [Self::C, Self::Cpp, Self::Python, Self::Rust];
+
+    pub fn is_runnable(self) -> bool {
+        Self::RUNNABLE.contains(&self)
+    }
 
     pub fn from_path(path: &Path) -> Self {
         match path.extension().and_then(|ext| ext.to_str()) {
@@ -21,6 +40,10 @@ impl Language {
             }
             Some("py" | "pyw" | "pyi") => Self::Python,
             Some("rs") => Self::Rust,
+            Some("json" | "mcmeta") => Self::Json,
+            Some("yaml" | "yml") => Self::Yaml,
+            Some("toml") => Self::Toml,
+            Some("properties") => Self::Properties,
             _ => Self::Plain,
         }
     }
@@ -32,6 +55,10 @@ impl Language {
             Self::Cpp => "C++",
             Self::Python => "Python",
             Self::Rust => "Rust",
+            Self::Json => "JSON",
+            Self::Yaml => "YAML",
+            Self::Toml => "TOML",
+            Self::Properties => "Properties",
         }
     }
 
@@ -42,6 +69,10 @@ impl Language {
             Self::Cpp => "cpp",
             Self::Python => "py",
             Self::Rust => "rs",
+            Self::Json => "json",
+            Self::Yaml => "yaml",
+            Self::Toml => "toml",
+            Self::Properties => "properties",
         }
     }
 
@@ -58,12 +89,18 @@ impl Language {
                 "def main():\n    print(\"Hello from PersStudio!\")\n\n\nif __name__ == \"__main__\":\n    main()\n"
             }
             Self::Rust => "fn main() {\n    println!(\"Hello from PersStudio!\");\n}\n",
+            Self::Json => "{}\n",
+            Self::Yaml => "# YAML configuration\n",
+            Self::Toml => "# TOML configuration\n",
+            Self::Properties => "# Server properties\n",
         }
     }
 
     fn vocabulary(self) -> &'static str {
         match self {
-            Self::Plain => "",
+            Self::Plain | Self::Properties => "",
+            Self::Json | Self::Yaml => "true false null",
+            Self::Toml => "true false",
             Self::C => {
                 "alignas alignof auto bool break case char const continue default do double else enum extern false float for free goto if include int long malloc memcpy NULL printf puts realloc return scanf short signed sizeof static stderr stdin stdout strlen struct switch true typedef union unsigned void volatile while"
             }
@@ -81,7 +118,7 @@ impl Language {
 
     fn snippets(self) -> &'static [(&'static str, &'static str)] {
         match self {
-            Self::Plain => &[],
+            Self::Plain | Self::Json | Self::Yaml | Self::Toml | Self::Properties => &[],
             Self::C => &[
                 ("main", "int main(void) {\n    $0\n    return 0;\n}"),
                 ("printf", "printf($0);"),

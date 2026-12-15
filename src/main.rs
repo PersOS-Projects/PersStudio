@@ -1,6 +1,8 @@
 mod app;
 mod editor;
+mod editor_search;
 mod language;
+mod minimap;
 mod runner;
 mod terminal;
 mod theme;
