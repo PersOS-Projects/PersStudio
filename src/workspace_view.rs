@@ -231,6 +231,9 @@ fn symbols(document: &Document) -> Vec<(usize, &str)> {
     static RUST: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r#"^\s*(?:(?:pub(?:\([^)]*\))?|async|unsafe|const|extern(?:\s+"[^"]+")?)\s+)*(?:fn|struct|enum|trait|mod|const|type|union)\s+([\w#]+)"#).unwrap()
     });
+    static PHP: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^\s*(?:(?:public|private|protected|final|abstract|static)\s+)*(?:function|class|trait|enum|interface)\s+([\w]+)").unwrap()
+    });
     static PYTHON: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"^\s*(?:async\s+)?(?:def|class)\s+([\w]+)").unwrap());
     static C: LazyLock<Regex> = LazyLock::new(|| {
@@ -242,6 +245,7 @@ fn symbols(document: &Document) -> Vec<(usize, &str)> {
     let pattern = match document.language {
         Language::Rust => &*RUST,
         Language::Python => &*PYTHON,
+        Language::Php => &*PHP,
         Language::C | Language::Cpp => &*C,
         Language::Json | Language::Yaml | Language::Toml | Language::Properties => &*CONFIG,
         Language::Plain => return Vec::new(),

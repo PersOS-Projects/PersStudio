@@ -12,6 +12,7 @@ use crate::{
     editor::Editor,
     editor_search::Panel,
     language::Language,
+    quick_open::QuickOpen,
     runner,
     terminal::{ShellProfile, Terminal},
     theme::{self, Icon},
@@ -49,6 +50,7 @@ pub struct Studio {
     next_id: u64,
     workspace: Option<Workspace>,
     editor: Editor,
+    quick_open: QuickOpen,
     sidebar: Sidebar,
     sidebar_visible: bool,
     git_changes: GitChanges,
@@ -75,6 +77,7 @@ impl Studio {
             next_id: 0,
             workspace: None,
             editor: Editor::default(),
+            quick_open: QuickOpen::default(),
             sidebar: Sidebar::Explorer,
             sidebar_visible: true,
             git_changes: GitChanges::default(),
@@ -305,22 +308,50 @@ impl Studio {
         }
     }
 
-    fn run_active(&mut self, ctx: &Context) {
-        if self
-            .run
+    fn quick_open(&mut self, ctx: &Context) {
+        let root = self
+            .workspace
+            .as_ref()
+            .map(|workspace| workspace.root.clone());
+        let paths = self
+            .documents
+            .iter()
+            .filter_map(|document| document.path.clone());
+        self.quick_open.open(root, paths, ctx);
+    }
+
+    fn is_running(&self) -> bool {
+        self.run
             .as_ref()
             .is_some_and(|session| session.exit().is_none())
+    }
+
+    fn stop_run(&mut self) {
+        if let Some(run) = &mut self.run
+            && run.exit().is_none()
         {
-            self.error(
-                "A program is already running. Stop it in the Run tab before starting another.",
-            );
+            match run.stop() {
+                Ok(()) => {
+                    self.terminal_session = Session::Run;
+                    self.terminal_visible = true;
+                }
+                Err(error) => self.error(format!("Could not stop the program: {error}")),
+            }
+        }
+    }
+
+    fn run_active(&mut self, ctx: &Context) {
+        if self.is_running() {
+            self.error("A program is already running. Use Stop before starting another.");
             return;
         }
         let Some(index) = self.selected_index() else {
             return;
         };
         if !self.documents[index].language.is_runnable() {
-            self.error("Choose C, C++, Python, or Rust in the language picker before running.");
+            self.error(
+                "Choose C, C++, Python, PHP, or Rust in the language picker before running.",
+            );
             return;
         }
         if (self.documents[index].dirty() || self.documents[index].path.is_none())
@@ -331,7 +362,7 @@ impl Studio {
         let document = &self.documents[index];
         let Some(path) = &document.path else { return };
         if !document.language.is_runnable() {
-            self.error("Save the file with a C, C++, Python, or Rust extension to run it.");
+            self.error("Save the file with a C, C++, Python, PHP, or Rust extension to run it.");
             return;
         }
         let root = self
@@ -360,14 +391,24 @@ impl Studio {
         if self.pending.is_some() {
             return;
         }
+        if self.quick_open.visible() {
+            self.quick_open.capture_keys(ctx);
+            return;
+        }
         let terminal_focused = self.terminal_visible
             && ctx.memory(|memory| memory.has_focus(self.terminal_session.id()));
         let trigger = |modifiers, key| ctx.input_mut(|input| input.consume_key(modifiers, key));
         if trigger(Modifiers::CTRL, Key::Backtick) {
             self.toggle_terminal(ctx);
         }
-        if trigger(Modifiers::NONE, Key::F5) {
+        if trigger(Modifiers::SHIFT, Key::F5) {
+            self.stop_run();
+        } else if trigger(Modifiers::NONE, Key::F5) {
             self.run_active(ctx);
+        }
+        if trigger(Modifiers::COMMAND, Key::P) {
+            self.quick_open(ctx);
+            return;
         }
         if terminal_focused {
             return;
@@ -418,11 +459,11 @@ impl Studio {
 
     fn toolbar(&mut self, ctx: &Context) {
         egui::TopBottomPanel::top("toolbar")
-            .exact_height(44.0)
+            .exact_height(40.0)
             .frame(
                 egui::Frame::new()
                     .fill(theme::HEADER)
-                    .inner_margin(egui::Margin::symmetric(11, 6))
+                    .inner_margin(egui::Margin::symmetric(8, 4))
                     .stroke(Stroke::new(1.0_f32, theme::LINE)),
             )
             .show(ctx, |ui| {
@@ -430,7 +471,8 @@ impl Studio {
                     let (mark, _) = ui.allocate_exact_size(Vec2::splat(25.0), Sense::hover());
                     theme::draw(ui, mark, Icon::Brand, theme::ACCENT);
                     ui.label(RichText::new("PersStudio").strong().size(15.0));
-                    ui.add_space(11.0);
+                    ui.add_space(5.0);
+                    ui.spacing_mut().item_spacing.x = 4.0;
                     ui.menu_button("File", |ui| {
                         if ui.button("New File").clicked() {
                             self.new_document(Language::Plain);
@@ -470,11 +512,9 @@ impl Studio {
                     });
                     ui.add_enabled_ui(self.selected.is_some(), |ui| {
                         ui.menu_button("Edit", |ui| {
-                            for (label, panel) in [
-                                ("Find…", Panel::Find),
-                                ("Replace…", Panel::Replace),
-                                ("Go to Line…", Panel::GoTo),
-                            ] {
+                            for (label, panel) in
+                                [("Find…", Panel::Find), ("Replace…", Panel::Replace)]
+                            {
                                 if ui.button(label).clicked() {
                                     self.editor.search.open(panel);
                                     ui.close();
@@ -493,50 +533,71 @@ impl Studio {
                             ui.close();
                         }
                     });
-                    if theme::button(
-                        ui,
-                        Icon::Folder,
-                        "Open Folder",
-                        false,
-                        "Open a project folder",
-                    )
-                    .clicked()
-                    {
-                        self.open_folder();
-                    }
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let can_run = self
-                            .selected_index()
-                            .is_some_and(|index| self.documents[index].language.is_runnable());
-                        let label = if ui.available_width() > 265.0 {
-                            "Run"
-                        } else {
-                            ""
-                        };
+                    ui.menu_button("Go", |ui| {
+                        if ui.button("Quick Open…").clicked() {
+                            self.quick_open(ctx);
+                            ui.close();
+                        }
                         if ui
-                            .add_enabled_ui(can_run, |ui| {
-                                theme::button(
-                                    ui,
-                                    Icon::Run,
-                                    label,
-                                    true,
-                                    "Run the current file (F5)",
-                                )
-                            })
-                            .inner
+                            .add_enabled(self.selected.is_some(), Button::new("Go to Line…"))
                             .clicked()
                         {
-                            self.run_active(ctx);
+                            self.editor.search.open(Panel::GoTo);
+                            ui.close();
                         }
-                        let label = if ui.available_width() > 175.0 {
-                            "Terminal"
+                    });
+                    ui.add_space(8.0);
+                    let project = self
+                        .workspace
+                        .as_ref()
+                        .map(|workspace| file_name(&workspace.root))
+                        .unwrap_or_else(|| "Workspace".to_owned());
+                    if theme::command_center(ui, &project).clicked() {
+                        self.quick_open(ctx);
+                    }
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if self.is_running() {
+                            let stopping = self.run.as_ref().is_some_and(Terminal::stopping);
+                            let label = if stopping { "Stopping" } else { "Stop" };
+                            if ui
+                                .add_enabled_ui(!stopping, |ui| {
+                                    theme::button(
+                                        ui,
+                                        Icon::Stop,
+                                        label,
+                                        true,
+                                        "Stop the running program (Shift+F5)",
+                                    )
+                                })
+                                .inner
+                                .clicked()
+                            {
+                                self.stop_run();
+                            }
                         } else {
-                            ""
-                        };
+                            let can_run = self
+                                .selected_index()
+                                .is_some_and(|index| self.documents[index].language.is_runnable());
+                            if ui
+                                .add_enabled_ui(can_run, |ui| {
+                                    theme::button(
+                                        ui,
+                                        Icon::Run,
+                                        "Run",
+                                        true,
+                                        "Run the current file (F5)",
+                                    )
+                                })
+                                .inner
+                                .clicked()
+                            {
+                                self.run_active(ctx);
+                            }
+                        }
                         if theme::button(
                             ui,
                             Icon::Terminal,
-                            label,
+                            "",
                             self.terminal_visible,
                             "Toggle Terminal (Ctrl+`)",
                         )
@@ -700,22 +761,25 @@ impl Studio {
                     {
                         self.set_sidebar(Sidebar::Changes, ctx);
                     }
-                    let runnable = self
-                        .selected_index()
-                        .is_some_and(|index| self.documents[index].language.is_runnable());
-                    if ui
-                        .add_enabled_ui(runnable, |ui| {
-                            theme::rail_button(
-                                ui,
-                                Icon::Run,
-                                "Run Current File",
-                                self.terminal_visible && self.terminal_session == Session::Run,
-                            )
-                        })
-                        .inner
-                        .clicked()
-                    {
-                        self.run_active(ctx);
+                    if self.is_running() {
+                        if theme::rail_button(ui, Icon::Stop, "Stop Program (Shift+F5)", true)
+                            .clicked()
+                        {
+                            self.stop_run();
+                        }
+                    } else {
+                        let runnable = self
+                            .selected_index()
+                            .is_some_and(|index| self.documents[index].language.is_runnable());
+                        if ui
+                            .add_enabled_ui(runnable, |ui| {
+                                theme::rail_button(ui, Icon::Run, "Run Current File", false)
+                            })
+                            .inner
+                            .clicked()
+                        {
+                            self.run_active(ctx);
+                        }
                     }
                     if theme::rail_button(
                         ui,
@@ -767,8 +831,8 @@ impl Studio {
         let mode = self.sidebar;
         egui::SidePanel::left("sidebar")
             .resizable(true)
-            .default_width(223.0)
-            .width_range(170.0..=365.0)
+            .default_width((ctx.content_rect().width() * 0.16).clamp(198.0, 306.0))
+            .width_range(175.0..=390.0)
             .frame(
                 egui::Frame::new()
                     .fill(theme::SIDEBAR)
@@ -873,13 +937,14 @@ impl Studio {
         let mut restart = false;
         let mut profile = None;
         let mut expand = false;
+        let mut stop = false;
         let panel = if self.terminal_expanded {
             egui::TopBottomPanel::bottom("terminal-expanded")
                 .exact_height((ctx.available_rect().height() - 69.0).max(125.0))
         } else {
             egui::TopBottomPanel::bottom("terminal")
                 .resizable(true)
-                .default_height(218.0)
+                .default_height((ctx.available_rect().height() * 0.31).clamp(185.0, 315.0))
                 .min_height(125.0)
                 .max_height(430.0)
         };
@@ -896,12 +961,10 @@ impl Studio {
                     .show(ui, |ui| {
                         ui.set_height(30.0);
                         ui.horizontal_centered(|ui| {
-                            if theme::button(
+                            if theme::panel_tab(
                                 ui,
-                                Icon::Terminal,
                                 "Terminal",
                                 self.terminal_session == Session::Shell,
-                                "Interactive Terminal",
                             )
                             .clicked()
                             {
@@ -909,12 +972,10 @@ impl Studio {
                                 self.ensure_shell(ctx, false);
                                 self.terminal_focus = true;
                             }
-                            if theme::button(
+                            if theme::panel_tab(
                                 ui,
-                                Icon::Run,
                                 "Run Output",
                                 self.terminal_session == Session::Run,
-                                "Compiler and program output",
                             )
                             .clicked()
                             {
@@ -986,16 +1047,21 @@ impl Studio {
                                                     )
                                                     .truncate(),
                                                 );
-                                            } else if theme::button(
-                                                ui,
-                                                Icon::Stop,
-                                                "Stop",
-                                                false,
-                                                "Interrupt the running program",
-                                            )
-                                            .clicked()
-                                            {
-                                                run.interrupt();
+                                            } else if run.stopping() {
+                                                ui.label(
+                                                    RichText::new("Stopping…")
+                                                        .size(11.0)
+                                                        .color(theme::MUTED),
+                                                );
+                                            } else {
+                                                stop = theme::button(
+                                                    ui,
+                                                    Icon::Stop,
+                                                    "Stop",
+                                                    false,
+                                                    "Stop the running program (Shift+F5)",
+                                                )
+                                                .clicked();
                                             }
                                         }
                                     }
@@ -1027,6 +1093,9 @@ impl Studio {
                         });
                 }
             });
+        if stop {
+            self.stop_run();
+        }
         if close {
             self.toggle_terminal(ctx);
         }
@@ -1042,11 +1111,102 @@ impl Studio {
         }
     }
 
+    fn breadcrumbs(&self, ui: &mut Ui) -> Option<PathBuf> {
+        let index = self.selected_index()?;
+        let document = &self.documents[index];
+        let mut picked = None;
+        egui::Frame::new()
+            .fill(theme::EDITOR)
+            .inner_margin(egui::Margin::symmetric(12, 1))
+            .show(ui, |ui| {
+                ui.set_height(24.0);
+                ui.horizontal_centered(|ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    if let Some(file) = &document.path
+                        && let Some(parent) = file.parent()
+                    {
+                        let mut ancestors = Vec::new();
+                        let root = self
+                            .workspace
+                            .as_ref()
+                            .map(|workspace| workspace.root.as_path())
+                            .filter(|root| file.starts_with(root))
+                            .unwrap_or(parent);
+                        for dir in parent.ancestors() {
+                            ancestors.push(dir);
+                            if dir == root {
+                                break;
+                            }
+                        }
+                        if ancestors.len() > 4 {
+                            ui.label(RichText::new("…").size(12.0).color(theme::DIM))
+                                .on_hover_text(root.display().to_string());
+                        }
+                        ancestors.truncate(4);
+                        for dir in ancestors.into_iter().rev() {
+                            if ui.available_width() < 140.0 {
+                                break;
+                            }
+                            ui.menu_button(
+                                RichText::new(file_name(dir)).size(12.0).color(theme::MUTED),
+                                |ui| {
+                                    if let Ok(entries) = fs::read_dir(dir) {
+                                        let mut files: Vec<_> = entries
+                                            .flatten()
+                                            .filter(|entry| {
+                                                entry.file_type().is_ok_and(|kind| kind.is_file())
+                                            })
+                                            .map(|entry| entry.path())
+                                            .collect();
+                                        files.sort_unstable();
+                                        if files.is_empty() {
+                                            ui.label("No files in this folder");
+                                        }
+                                        ScrollArea::vertical().max_height(280.0).show(ui, |ui| {
+                                            for candidate in files.into_iter().take(500) {
+                                                if ui
+                                                    .selectable_label(
+                                                        candidate == *file,
+                                                        file_name(&candidate),
+                                                    )
+                                                    .clicked()
+                                                {
+                                                    picked = Some(candidate);
+                                                    ui.close();
+                                                }
+                                            }
+                                        });
+                                    } else {
+                                        ui.label("Folder unavailable");
+                                    }
+                                },
+                            )
+                            .response
+                            .on_hover_text(dir.display().to_string());
+                            let (rect, _) =
+                                ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
+                            theme::draw(ui, rect, Icon::Chevron, theme::DIM);
+                        }
+                    }
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(document.name())
+                                .size(12.0)
+                                .color(theme::language_color(document.language)),
+                        )
+                        .truncate(),
+                    );
+                });
+            });
+        theme::rule(ui);
+        picked
+    }
+
     fn document_tabs(&mut self, ui: &mut Ui) {
         let mut activate = None;
         let mut close = None;
         egui::Frame::new().fill(theme::HEADER).show(ui, |ui| {
-            ui.set_height(37.0);
+            ui.set_height(34.0);
             ScrollArea::horizontal()
                 .id_salt("document-tabs")
                 .auto_shrink([false, true])
@@ -1063,7 +1223,7 @@ impl Studio {
                             );
                             let width = (galley.size().x + 73.0).clamp(109.0, 205.0);
                             let (rect, _) =
-                                ui.allocate_exact_size(Vec2::new(width, 37.0), Sense::hover());
+                                ui.allocate_exact_size(Vec2::new(width, 34.0), Sense::hover());
                             let tab = ui.interact(
                                 rect.with_max_x(rect.right() - 29.0),
                                 egui::Id::new(("tab", doc.id)),
@@ -1311,6 +1471,16 @@ impl eframe::App for Studio {
         }
         self.shortcuts(ctx);
         self.toolbar(ctx);
+        if self.pending.is_none() && self.quick_open.visible() {
+            if let Some(path) = self.quick_open.show(ctx) {
+                self.open_path(path);
+            }
+            if !self.quick_open.visible() {
+                self.editor_focus = true;
+                ctx.request_discard("Quick Open closed");
+                ctx.request_repaint_after(std::time::Duration::from_millis(50));
+            }
+        }
         self.status(ctx);
         self.activity_rail(ctx);
         self.sidebar(ctx);
@@ -1358,6 +1528,9 @@ impl eframe::App for Studio {
                     self.welcome(ui);
                 } else {
                     self.document_tabs(ui);
+                    if let Some(path) = self.breadcrumbs(ui) {
+                        self.open_path(path);
+                    }
                     if let Some(index) = self.selected_index() {
                         let (before, current_and_after) = self.documents.split_at_mut(index);
                         let (current, after) = current_and_after.split_first_mut().unwrap();

@@ -10,6 +10,7 @@ optdepends=('xdg-desktop-portal-gtk: file dialogs on GTK desktops'
             'xdg-desktop-portal-kde: file dialogs on Plasma'
             'gcc: compile C and C++ source files'
             'python: run Python source files'
+            'php: run PHP source files'
             'rust: compile and run Rust source files')
 options=('!debug')
 source=("persstudio-$pkgver.tar.gz")

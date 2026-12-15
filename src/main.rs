@@ -3,6 +3,7 @@ mod editor;
 mod editor_search;
 mod language;
 mod minimap;
+mod quick_open;
 mod runner;
 mod terminal;
 mod theme;

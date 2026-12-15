@@ -7,6 +7,7 @@ pub enum Language {
     C,
     Cpp,
     Python,
+    Php,
     Rust,
     Json,
     Yaml,
@@ -15,18 +16,19 @@ pub enum Language {
 }
 
 impl Language {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Plain,
         Self::C,
         Self::Cpp,
         Self::Python,
+        Self::Php,
         Self::Rust,
         Self::Json,
         Self::Yaml,
         Self::Toml,
         Self::Properties,
     ];
-    pub const RUNNABLE: [Self; 4] = [Self::C, Self::Cpp, Self::Python, Self::Rust];
+    pub const RUNNABLE: [Self; 5] = [Self::C, Self::Cpp, Self::Python, Self::Php, Self::Rust];
 
     pub fn is_runnable(self) -> bool {
         Self::RUNNABLE.contains(&self)
@@ -39,6 +41,7 @@ impl Language {
                 Self::Cpp
             }
             Some("py" | "pyw" | "pyi") => Self::Python,
+            Some("php" | "phtml" | "php5" | "php7" | "php8") => Self::Php,
             Some("rs") => Self::Rust,
             Some("json" | "mcmeta") => Self::Json,
             Some("yaml" | "yml") => Self::Yaml,
@@ -54,6 +57,7 @@ impl Language {
             Self::C => "C",
             Self::Cpp => "C++",
             Self::Python => "Python",
+            Self::Php => "PHP",
             Self::Rust => "Rust",
             Self::Json => "JSON",
             Self::Yaml => "YAML",
@@ -68,6 +72,7 @@ impl Language {
             Self::C => "c",
             Self::Cpp => "cpp",
             Self::Python => "py",
+            Self::Php => "php",
             Self::Rust => "rs",
             Self::Json => "json",
             Self::Yaml => "yaml",
@@ -88,6 +93,7 @@ impl Language {
             Self::Python => {
                 "def main():\n    print(\"Hello from PersStudio!\")\n\n\nif __name__ == \"__main__\":\n    main()\n"
             }
+            Self::Php => "<?php\n\necho \"Hello from PersStudio!\\n\";\n",
             Self::Rust => "fn main() {\n    println!(\"Hello from PersStudio!\");\n}\n",
             Self::Json => "{}\n",
             Self::Yaml => "# YAML configuration\n",
@@ -110,6 +116,9 @@ impl Language {
             Self::Python => {
                 "and as assert async await break case class continue def del elif else except False finally for from global if import in is lambda match None nonlocal not or pass raise return True try while with yield abs bool bytes dict enumerate filter float input int isinstance len list map max min open print range repr reversed set sorted str sum super tuple type zip"
             }
+            Self::Php => {
+                "array as break case catch class const continue declare echo else elseif enum extends false finally fn for foreach function if implements include interface match namespace new null private protected public readonly require return static switch throw trait true try use while yield array_keys count empty filter_var isset json_decode json_encode printf strlen trim var_dump"
+            }
             Self::Rust => {
                 "as async await break const continue crate dyn else enum extern false fn for if impl in let loop match mod move mut pub ref return self Self static struct super trait true type unsafe use where while assert assert_eq dbg derive eprintln format panic print println todo unreachable Box Err None Ok Option Result Some String Vec Default Iterator IntoIterator From Into clone collect iter unwrap expect"
             }
@@ -131,6 +140,10 @@ impl Language {
                 ("def", "def $0():\n    pass"),
                 ("print", "print($0)"),
                 ("main", "if __name__ == \"__main__\":\n    $0"),
+            ],
+            Self::Php => &[
+                ("echo", "echo $0;"),
+                ("function", "function $0() {\n    \n}"),
             ],
             Self::Rust => &[
                 ("main", "fn main() {\n    $0\n}"),

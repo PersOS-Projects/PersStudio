@@ -77,12 +77,14 @@ impl ShellProfile {
 struct Display {
     parser: vt100::Parser,
     exit: Option<String>,
+    stop_requested: bool,
 }
 
 pub struct Terminal {
     screen: Arc<Mutex<Display>>,
     master: Box<dyn MasterPty + Send>,
     killer: Box<dyn ChildKiller + Send + Sync>,
+    process_id: Option<u32>,
     sender: mpsc::SyncSender<Vec<u8>>,
     size: (u16, u16),
     _run_directory: Option<tempfile::TempDir>,
@@ -128,9 +130,11 @@ impl Terminal {
             .map_err(|error| error.to_string())?;
         drop(pair.slave);
         let killer = child.clone_killer();
+        let process_id = child.process_id();
         let screen = Arc::new(Mutex::new(Display {
             parser: vt100::Parser::new(size.0, size.1, 2000),
             exit: None,
+            stop_requested: false,
         }));
         let display = Arc::clone(&screen);
         let repaint = ctx.clone();
@@ -147,10 +151,22 @@ impl Terminal {
                     Err(_) => break,
                 }
             }
+        });
+        let display = Arc::clone(&screen);
+        let repaint = ctx.clone();
+        // Waiting independently keeps a finished ConPTY session from appearing active
+        // while its output pipe stays open.
+        thread::spawn(move || {
             let status = child
                 .wait()
                 .map_or_else(|error| error.to_string(), |status| status.to_string());
-            display.lock().unwrap().exit = Some(status);
+            let mut display = display.lock().unwrap();
+            display.exit = Some(if display.stop_requested {
+                "Stopped".to_owned()
+            } else {
+                status
+            });
+            drop(display);
             repaint.request_repaint();
         });
         let (sender, receiver) = mpsc::sync_channel::<Vec<u8>>(64);
@@ -169,6 +185,7 @@ impl Terminal {
             screen,
             master: pair.master,
             killer,
+            process_id,
             sender,
             size,
             _run_directory: run_directory,
@@ -179,8 +196,28 @@ impl Terminal {
         self.screen.lock().unwrap().exit.clone()
     }
 
-    pub fn interrupt(&self) {
-        let _ = self.sender.try_send(vec![3]);
+    pub fn stop(&mut self) -> std::io::Result<()> {
+        {
+            let mut display = self.screen.lock().unwrap();
+            if display.exit.is_some() || display.stop_requested {
+                return Ok(());
+            }
+            display.stop_requested = true;
+        }
+        let result = if self.process_id.is_some_and(stop_process_tree) {
+            Ok(())
+        } else {
+            self.killer.kill()
+        };
+        if result.is_err() {
+            self.screen.lock().unwrap().stop_requested = false;
+        }
+        result
+    }
+
+    pub fn stopping(&self) -> bool {
+        let display = self.screen.lock().unwrap();
+        display.stop_requested && display.exit.is_none()
     }
 
     fn resize(&mut self, size: (u16, u16)) {
@@ -319,9 +356,48 @@ impl Terminal {
 impl Drop for Terminal {
     fn drop(&mut self) {
         if self.exit().is_none() {
-            let _ = self.killer.kill();
+            if self._run_directory.is_some() {
+                let _ = self.stop();
+            } else {
+                let _ = self.killer.kill();
+            }
         }
     }
+}
+
+#[cfg(unix)]
+fn stop_process_tree(pid: u32) -> bool {
+    let Ok(group) = libc::pid_t::try_from(pid) else {
+        return false;
+    };
+    // The PTY spawns its child as the leader of a new session and process group.
+    group > 1 && unsafe { libc::kill(-group, libc::SIGKILL) == 0 }
+}
+
+#[cfg(windows)]
+fn stop_process_tree(pid: u32) -> bool {
+    use std::{
+        os::windows::process::CommandExt,
+        path::PathBuf,
+        process::{Command, Stdio},
+    };
+    let system = env::var_os("SystemRoot")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    Command::new(system.join("System32").join("taskkill.exe"))
+        .args(["/PID", &pid.to_string(), "/T", "/F"])
+        .creation_flags(CREATE_NO_WINDOW)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
+}
+
+#[cfg(not(any(unix, windows)))]
+fn stop_process_tree(_: u32) -> bool {
+    false
 }
 
 fn pty_size((rows, cols): (u16, u16)) -> PtySize {
@@ -473,5 +549,50 @@ fn ansi(color: vt100::Color, default: Color32) -> Color32 {
             )
         }
         vt100::Color::Idx(index) => Color32::from_gray((index - 232) * 10 + 8),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stop_ends_running_session_and_reports_completion() {
+        #[cfg(unix)]
+        let mut command = CommandBuilder::new("/bin/sh");
+        #[cfg(unix)]
+        command.args(["-c", "trap '' INT TERM; echo 'READY'; sleep 45 & wait"]);
+        #[cfg(windows)]
+        let mut command = CommandBuilder::new("cmd.exe");
+        #[cfg(windows)]
+        command.args(["/d", "/c", "echo READY & ping -n 45 127.0.0.1 > nul"]);
+        let temp = tempfile::tempdir().unwrap();
+        let mut session = Terminal::run(command, &Context::default(), temp).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+        while !session
+            .screen
+            .lock()
+            .unwrap()
+            .parser
+            .screen()
+            .contents()
+            .contains("READY")
+        {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "program did not start"
+            );
+            thread::sleep(std::time::Duration::from_millis(15));
+        }
+        session.stop().unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+        while session.exit().is_none() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "Stop left the program running"
+            );
+            thread::sleep(std::time::Duration::from_millis(15));
+        }
+        assert_eq!(session.exit().as_deref(), Some("Stopped"));
     }
 }

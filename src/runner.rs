@@ -68,6 +68,7 @@ pub fn worker(mut args: impl Iterator<Item = OsString>) -> Option<u8> {
                 &[file.as_os_str().to_owned()],
                 None,
             ),
+            Some("php") => call(&["php"], folder, &[file.as_os_str().to_owned()], None),
             Some("rs") => {
                 if let Some(manifest) = cargo_manifest(folder, workspace.as_deref()) {
                     return call(
@@ -102,7 +103,7 @@ pub fn worker(mut args: impl Iterator<Item = OsString>) -> Option<u8> {
             Some("c") => compile_and_run(&["cc", "gcc", "clang"], &file, folder, &output, &[]),
             Some("cpp") => compile_and_run(&["c++", "g++", "clang++"], &file, folder, &output, &[]),
             _ => Err(io::Error::other(
-                "Choose C, C++, Python, or Rust to run a file.",
+                "Choose C, C++, Python, PHP, or Rust to run a file.",
             )),
         }
     }

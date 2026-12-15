@@ -336,6 +336,33 @@ impl Editor {
                     .ceil()
                     .max(0.0) as usize;
                 for index in first..last.min(line_count) {
+                    if let Some(row) = output.galley.rows.get(index) {
+                        let code =
+                            painter.with_clip_rect(ui.clip_rect().with_min_x(gutter.right() + 1.0));
+                        let mut columns = 0;
+                        for glyph in row
+                            .glyphs
+                            .iter()
+                            .take_while(|glyph| matches!(glyph.chr, ' ' | '\t'))
+                        {
+                            columns += if glyph.chr == '\t' {
+                                4 - columns % 4
+                            } else {
+                                1
+                            };
+                            if columns % 4 == 0 {
+                                let x = output.galley_pos.x
+                                    + row.pos.x
+                                    + glyph.pos.x
+                                    + glyph.advance_width;
+                                let y = output.galley_pos.y + row.pos.y;
+                                code.line_segment(
+                                    [egui::pos2(x, y), egui::pos2(x, y + row.size.y)],
+                                    egui::Stroke::new(1.0_f32, theme::LINE.gamma_multiply(0.66)),
+                                );
+                            }
+                        }
+                    }
                     let pos = egui::pos2(
                         gutter.right() - 13.0,
                         start_y + (index as f32 + 0.5) * line_height,
@@ -614,6 +641,7 @@ mod tests {
     fn config_languages_have_working_syntax_grammars() {
         let highlighting = Highlighting::default();
         for (language, sample) in [
+            (Language::Php, "<?php echo true;\n"),
             (Language::Json, "{\"enabled\": true}\n"),
             (Language::Yaml, "enabled: true\n"),
             (Language::Toml, "enabled = true\n"),
