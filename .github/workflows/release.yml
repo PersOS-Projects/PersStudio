@@ -75,7 +75,7 @@ jobs:
           chmod 0440 /etc/sudoers.d/persstudio-builder
           build_dir=$(mktemp -d)
           source_archive="$build_dir/persstudio-$VERSION.tar.gz"
-          git archive --prefix="persstudio-$VERSION/" HEAD | gzip -n > "$source_archive"
+          git -c safe.directory="$GITHUB_WORKSPACE" archive --prefix="persstudio-$VERSION/" HEAD | gzip -n > "$source_archive"
           cp packaging/arch/PKGBUILD "$build_dir/PKGBUILD"
           checksum=$(sha256sum "$source_archive" | cut -d ' ' -f1)
           chown -R builder:builder "$build_dir"
