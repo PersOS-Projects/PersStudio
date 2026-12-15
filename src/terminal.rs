@@ -82,10 +82,10 @@ struct Display {
 
 pub struct Terminal {
     screen: Arc<Mutex<Display>>,
-    master: Box<dyn MasterPty + Send>,
+    master: Option<Box<dyn MasterPty + Send>>,
     killer: Box<dyn ChildKiller + Send + Sync>,
     process_id: Option<u32>,
-    sender: mpsc::SyncSender<Vec<u8>>,
+    sender: Option<mpsc::SyncSender<Vec<u8>>>,
     size: (u16, u16),
     _run_directory: Option<tempfile::TempDir>,
 }
@@ -183,10 +183,10 @@ impl Terminal {
         });
         Ok(Self {
             screen,
-            master: pair.master,
+            master: Some(pair.master),
             killer,
             process_id,
-            sender,
+            sender: Some(sender),
             size,
             _run_directory: run_directory,
         })
@@ -221,7 +221,12 @@ impl Terminal {
     }
 
     fn resize(&mut self, size: (u16, u16)) {
-        if self.size != size && self.master.resize(pty_size(size)).is_ok() {
+        if self.size != size
+            && self
+                .master
+                .as_ref()
+                .is_some_and(|master| master.resize(pty_size(size)).is_ok())
+        {
             self.screen
                 .lock()
                 .unwrap()
@@ -284,7 +289,9 @@ impl Terminal {
             let bytes = terminal_input(&events, screen, shift_copy);
             if !bytes.is_empty() && active {
                 screen.set_scrollback(0);
-                let _ = self.sender.try_send(bytes);
+                if let Some(sender) = &self.sender {
+                    let _ = sender.try_send(bytes);
+                }
             }
             if shift_copy {
                 ui.ctx().copy_text(screen.contents().trim_end().to_owned());
@@ -362,6 +369,15 @@ impl Drop for Terminal {
                 let _ = self.killer.kill();
             }
         }
+        drop(self.sender.take());
+        if let Some(master) = self.master.take() {
+            #[cfg(windows)]
+            // Older Windows consoles close synchronously. Keep the reader alive
+            // to drain output without blocking the GUI thread or test runner.
+            thread::spawn(move || drop(master));
+            #[cfg(not(windows))]
+            drop(master);
+        }
     }
 }
 
@@ -385,14 +401,30 @@ fn stop_process_tree(pid: u32) -> bool {
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    Command::new(system.join("System32").join("taskkill.exe"))
+    let Ok(mut taskkill) = Command::new(system.join("System32").join("taskkill.exe"))
         .args(["/PID", &pid.to_string(), "/T", "/F"])
         .creation_flags(CREATE_NO_WINDOW)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|status| status.success())
+        .spawn()
+    else {
+        return false;
+    };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    loop {
+        match taskkill.try_wait() {
+            Ok(Some(status)) => return status.success(),
+            Ok(None) if std::time::Instant::now() < deadline => {
+                thread::sleep(std::time::Duration::from_millis(20))
+            }
+            _ => {
+                let _ = taskkill.kill();
+                let _ = taskkill.wait();
+                return false;
+            }
+        }
+    }
 }
 
 #[cfg(not(any(unix, windows)))]
