@@ -436,7 +436,7 @@ fn focus_all(ui: &Ui, response: &egui::Response, text: &str) {
     }
 }
 
-fn line_start(text: &str, line: usize) -> Option<usize> {
+pub(crate) fn line_start(text: &str, line: usize) -> Option<usize> {
     if line == 0 {
         return None;
     }

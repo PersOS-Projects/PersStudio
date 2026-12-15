@@ -1,0 +1,177 @@
+name: Publish PersStudio
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+    paths:
+      - Cargo.toml
+      - .github/workflows/release.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: persstudio-release
+  cancel-in-progress: false
+
+jobs:
+  version:
+    if: github.ref_type == 'tag' || github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.release.outputs.version }}
+      tag: ${{ steps.release.outputs.tag }}
+      commit: ${{ steps.release.outputs.commit }}
+      build: ${{ steps.release.outputs.build }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Validate release version
+        id: release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')
+          tag="v$version"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "$tag" ]]; then
+            echo "::error::The tag must match the Cargo.toml version ($tag)."
+            exit 1
+          fi
+          commit=$(git rev-parse HEAD)
+          build=true
+          if [[ "$GITHUB_REF_TYPE" == branch && "$GITHUB_EVENT_NAME" == push ]] && \
+             [[ "$(gh release view "$tag" --json isDraft --jq '.isDraft' 2>/dev/null || true)" == false ]]; then
+            build=false
+            echo "$tag is already published. Bump the Cargo.toml version to publish another release."
+          fi
+          printf 'version=%s\ntag=%s\ncommit=%s\nbuild=%s\n' "$version" "$tag" "$commit" "$build" >> "$GITHUB_OUTPUT"
+
+  arch-linux:
+    needs: version
+    if: needs.version.outputs.build == 'true'
+    runs-on: ubuntu-24.04
+    container: archlinux:base-devel
+    steps:
+      - name: Install checkout tools
+        run: pacman -Syu --noconfirm --needed git sudo
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.version.outputs.commit }}
+          persist-credentials: false
+      - name: Build and verify the pacman package
+        shell: bash
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          useradd --create-home --shell /bin/bash builder
+          printf 'builder ALL=(root) NOPASSWD: /usr/bin/pacman\n' > /etc/sudoers.d/persstudio-builder
+          chmod 0440 /etc/sudoers.d/persstudio-builder
+          build_dir=$(mktemp -d)
+          source_archive="$build_dir/persstudio-$VERSION.tar.gz"
+          git archive --prefix="persstudio-$VERSION/" HEAD | gzip -n > "$source_archive"
+          cp packaging/arch/PKGBUILD "$build_dir/PKGBUILD"
+          checksum=$(sha256sum "$source_archive" | cut -d ' ' -f1)
+          chown -R builder:builder "$build_dir"
+          mkdir -p dist
+          (
+            cd "$build_dir"
+            runuser -u builder -- env PERSSTUDIO_VERSION="$VERSION" PERSSTUDIO_SOURCE_SHA256="$checksum" \
+              makepkg --syncdeps --noconfirm --cleanbuild
+          )
+          package="$build_dir/persstudio-$VERSION-1-x86_64.pkg.tar.zst"
+          bsdtar -tf "$package" | grep -Fx 'usr/bin/persstudio'
+          install -m 0644 "$package" dist/
+      - uses: actions/upload-artifact@v7
+        with:
+          name: arch-linux-x86_64
+          path: dist/*.pkg.tar.zst
+          if-no-files-found: error
+
+  windows:
+    needs: version
+    if: needs.version.outputs.build == 'true'
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.version.outputs.commit }}
+          persist-credentials: false
+      - name: Run tests and build Windows x64
+        run: |
+          rustup toolchain install stable-x86_64-pc-windows-msvc --profile minimal --no-self-update
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo +stable-x86_64-pc-windows-msvc test --locked
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo +stable-x86_64-pc-windows-msvc build --locked --release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Package the portable app
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Compress-Archive -LiteralPath 'target/release/persstudio.exe','README.md' -DestinationPath "dist/PersStudio-$env:VERSION-windows-x86_64.zip"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-x86_64
+          path: dist/*.zip
+          if-no-files-found: error
+
+  publish:
+    needs: [version, arch-linux, windows]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish both assets together
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ needs.version.outputs.tag }}
+          VERSION: ${{ needs.version.outputs.version }}
+          COMMIT: ${{ needs.version.outputs.commit }}
+        run: |
+          set -euo pipefail
+          arch="persstudio-$VERSION-1-x86_64.pkg.tar.zst"
+          windows="PersStudio-$VERSION-windows-x86_64.zip"
+          cd dist
+          test -s "$arch" && test -s "$windows" || { echo '::error::A platform build is missing.'; exit 1; }
+          sha256sum "$arch" "$windows" > SHA256SUMS.txt
+
+          refs=$(git ls-remote "https://github.com/$REPO.git" "refs/tags/$TAG" "refs/tags/$TAG^{}")
+          if [[ -n "$refs" ]]; then
+            tag_commit=$(awk '$2 ~ /\^\{\}$/ { peeled=$1 } !first { first=$1 } END { print (peeled ? peeled : first) }' <<< "$refs")
+            if [[ "$tag_commit" != "$COMMIT" ]]; then
+              echo "::error::$TAG points to a different commit. Choose a new version."
+              exit 1
+            fi
+          fi
+
+          if release=$(gh release view "$TAG" --repo "$REPO" --json isDraft,targetCommitish,assets 2>/dev/null); then
+            if [[ "$(jq -r '.isDraft' <<< "$release")" == false ]]; then
+              for asset in "$arch" "$windows" SHA256SUMS.txt; do
+                jq -e --arg asset "$asset" 'any(.assets[]; .name == $asset)' <<< "$release" > /dev/null
+              done
+              echo "$TAG is already published with both platform downloads."
+              exit 0
+            fi
+            if [[ -z "$refs" && "$(jq -r '.targetCommitish' <<< "$release")" != "$COMMIT" ]]; then
+              echo "::error::The existing draft for $TAG targets a different commit."
+              exit 1
+            fi
+          else
+            gh release create "$TAG" --repo "$REPO" --target "$COMMIT" --draft --title "PersStudio $VERSION" --generate-notes
+          fi
+          gh release upload "$TAG" "$arch" "$windows" SHA256SUMS.txt --repo "$REPO" --clobber
+          gh release edit "$TAG" --repo "$REPO" --draft=false

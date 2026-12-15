@@ -7,6 +7,7 @@ mod runner;
 mod terminal;
 mod theme;
 mod workspace;
+mod workspace_view;
 
 use std::{path::PathBuf, process::ExitCode};
 

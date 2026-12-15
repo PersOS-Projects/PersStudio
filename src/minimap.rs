@@ -36,7 +36,7 @@ pub fn show(ui: &mut Ui, galley: &Galley, viewport: f32, content: f32, offset: f
         Vec2::new(map.width(), visible_height),
     );
     if max_scroll > 0.0 {
-        painter.rect_filled(viewport_rect, 3, theme::GREEN.gamma_multiply(0.74));
+        painter.rect_filled(viewport_rect, 3, theme::SELECTED.gamma_multiply(0.74));
         painter.rect_stroke(
             viewport_rect,
             3,

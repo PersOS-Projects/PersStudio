@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=PersStudio
+Comment=Edit and run code in a native workspace
+Exec=persstudio %F
+Icon=accessories-text-editor
+Terminal=false
+Categories=Development;IDE;
+MimeType=text/plain;text/x-python;text/x-c;text/x-c++;application/json;

@@ -13,9 +13,10 @@ use crate::{
     editor_search::Panel,
     language::Language,
     runner,
-    terminal::Terminal,
+    terminal::{ShellProfile, Terminal},
     theme::{self, Icon},
     workspace::{Document, Workspace, file_name},
+    workspace_view::{self, GitChanges},
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -30,6 +31,12 @@ impl Session {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Sidebar {
+    Explorer,
+    Changes,
+}
+
 #[derive(Clone, Copy)]
 enum Pending {
     Close(u64),
@@ -42,8 +49,12 @@ pub struct Studio {
     next_id: u64,
     workspace: Option<Workspace>,
     editor: Editor,
-    explorer_visible: bool,
+    sidebar: Sidebar,
+    sidebar_visible: bool,
+    git_changes: GitChanges,
     terminal_visible: bool,
+    terminal_expanded: bool,
+    shell_profile: ShellProfile,
     terminal_session: Session,
     shell: Option<Terminal>,
     shell_root: Option<PathBuf>,
@@ -64,8 +75,12 @@ impl Studio {
             next_id: 0,
             workspace: None,
             editor: Editor::default(),
-            explorer_visible: true,
+            sidebar: Sidebar::Explorer,
+            sidebar_visible: true,
+            git_changes: GitChanges::default(),
             terminal_visible: false,
+            terminal_expanded: false,
+            shell_profile: ShellProfile::default(),
             terminal_session: Session::Shell,
             shell: None,
             shell_root: None,
@@ -113,7 +128,8 @@ impl Studio {
         };
         if path.is_dir() {
             self.workspace = Some(Workspace::new(path));
-            self.explorer_visible = true;
+            self.sidebar = Sidebar::Explorer;
+            self.sidebar_visible = true;
         } else if let Some(document) = self
             .documents
             .iter()
@@ -244,6 +260,10 @@ impl Studio {
         if self.shell.is_some() && !restart {
             return;
         }
+        self.start_shell(ctx, self.shell_profile);
+    }
+
+    fn start_shell(&mut self, ctx: &Context, profile: ShellProfile) {
         let root = self
             .workspace
             .as_ref()
@@ -262,10 +282,11 @@ impl Studio {
             self.error("No working directory is available for the shell.");
             return;
         };
-        match Terminal::shell(&root, ctx) {
+        match Terminal::shell(&root, ctx, profile) {
             Ok(shell) => {
                 self.shell = Some(shell);
                 self.shell_root = Some(root);
+                self.shell_profile = profile;
             }
             Err(error) => self.error(format!("Could not start the shell: {error}")),
         }
@@ -279,6 +300,7 @@ impl Studio {
             }
             self.terminal_focus = true;
         } else {
+            self.terminal_expanded = false;
             self.editor_focus = true;
         }
     }
@@ -396,30 +418,19 @@ impl Studio {
 
     fn toolbar(&mut self, ctx: &Context) {
         egui::TopBottomPanel::top("toolbar")
-            .exact_height(54.0)
+            .exact_height(44.0)
             .frame(
                 egui::Frame::new()
                     .fill(theme::HEADER)
-                    .inner_margin(egui::Margin::symmetric(13, 9))
+                    .inner_margin(egui::Margin::symmetric(11, 6))
                     .stroke(Stroke::new(1.0_f32, theme::LINE)),
             )
             .show(ctx, |ui| {
                 ui.horizontal_centered(|ui| {
-                    let (mark, _) = ui.allocate_exact_size(Vec2::splat(28.0), Sense::hover());
-                    theme::draw(ui, mark, Icon::Brand, theme::MINT);
-                    ui.label(RichText::new("PersStudio").strong().size(17.0));
+                    let (mark, _) = ui.allocate_exact_size(Vec2::splat(25.0), Sense::hover());
+                    theme::draw(ui, mark, Icon::Brand, theme::ACCENT);
+                    ui.label(RichText::new("PersStudio").strong().size(15.0));
                     ui.add_space(11.0);
-                    if theme::button(
-                        ui,
-                        Icon::Panel,
-                        "",
-                        self.explorer_visible,
-                        "Toggle Explorer",
-                    )
-                    .clicked()
-                    {
-                        self.explorer_visible = !self.explorer_visible;
-                    }
                     ui.menu_button("File", |ui| {
                         if ui.button("New File").clicked() {
                             self.new_document(Language::Plain);
@@ -457,15 +468,8 @@ impl Studio {
                             }
                         }
                     });
-                    ui.menu_button("View", |ui| {
-                        if ui
-                            .checkbox(&mut self.editor.show_minimap, "Minimap")
-                            .changed()
-                        {
-                            ui.close();
-                        }
-                        if self.selected.is_some() {
-                            ui.separator();
+                    ui.add_enabled_ui(self.selected.is_some(), |ui| {
+                        ui.menu_button("Edit", |ui| {
                             for (label, panel) in [
                                 ("Find…", Panel::Find),
                                 ("Replace…", Panel::Replace),
@@ -476,6 +480,17 @@ impl Studio {
                                     ui.close();
                                 }
                             }
+                        });
+                    });
+                    ui.menu_button("View", |ui| {
+                        ui.checkbox(&mut self.sidebar_visible, "Sidebar");
+                        ui.checkbox(&mut self.editor.show_minimap, "Minimap");
+                        if ui
+                            .selectable_label(self.terminal_visible, "Terminal")
+                            .clicked()
+                        {
+                            self.toggle_terminal(ctx);
+                            ui.close();
                         }
                     });
                     if theme::button(
@@ -564,7 +579,7 @@ impl Studio {
                         rect.center(),
                         3.0,
                         if project.is_some() {
-                            theme::MINT
+                            theme::ACCENT
                         } else {
                             theme::DIM
                         },
@@ -583,7 +598,7 @@ impl Studio {
                             ui.menu_button(
                                 RichText::new(doc.language.name())
                                     .size(12.0)
-                                    .color(theme::MINT),
+                                    .color(theme::ACCENT),
                                 |ui| {
                                     for language in Language::ALL {
                                         if ui
@@ -607,6 +622,7 @@ impl Studio {
                                     .color(theme::MUTED),
                             );
                             ui.label(RichText::new("UTF-8").size(11.0).color(theme::MUTED));
+                            ui.label(RichText::new("Spaces: 4").size(11.0).color(theme::MUTED));
                             ui.label(
                                 RichText::new(format!(
                                     "Ln {}, Col {}",
@@ -621,49 +637,189 @@ impl Studio {
             });
     }
 
-    fn explorer(&mut self, ctx: &Context) {
-        if !self.explorer_visible {
+    fn set_sidebar(&mut self, sidebar: Sidebar, ctx: &Context) {
+        self.sidebar_visible = self.sidebar != sidebar || !self.sidebar_visible;
+        self.sidebar = sidebar;
+        if self.sidebar_visible && sidebar == Sidebar::Changes {
+            self.git_changes.refresh(
+                self.workspace
+                    .as_ref()
+                    .map(|workspace| workspace.root.as_path()),
+                ctx,
+            );
+        }
+    }
+
+    fn activity_rail(&mut self, ctx: &Context) {
+        egui::SidePanel::left("activity")
+            .exact_width(50.0)
+            .resizable(false)
+            .frame(
+                egui::Frame::new()
+                    .fill(theme::RAIL)
+                    .inner_margin(egui::Margin::symmetric(5, 6)),
+            )
+            .show(ctx, |ui| {
+                ui.vertical_centered(|ui| {
+                    ui.spacing_mut().item_spacing.y = 7.0;
+                    if theme::rail_button(
+                        ui,
+                        Icon::File,
+                        "Explorer",
+                        self.sidebar_visible && self.sidebar == Sidebar::Explorer,
+                    )
+                    .clicked()
+                    {
+                        self.set_sidebar(Sidebar::Explorer, ctx);
+                    }
+                    if ui
+                        .add_enabled_ui(self.selected.is_some(), |ui| {
+                            theme::rail_button(
+                                ui,
+                                Icon::Search,
+                                "Find in File",
+                                self.editor.search.visible(),
+                            )
+                        })
+                        .inner
+                        .clicked()
+                    {
+                        if self.editor.search.visible() {
+                            self.editor.close_search();
+                        } else {
+                            self.editor.search.open(Panel::Find);
+                        }
+                    }
+                    if theme::rail_button(
+                        ui,
+                        Icon::Branch,
+                        "Git Changes",
+                        self.sidebar_visible && self.sidebar == Sidebar::Changes,
+                    )
+                    .clicked()
+                    {
+                        self.set_sidebar(Sidebar::Changes, ctx);
+                    }
+                    let runnable = self
+                        .selected_index()
+                        .is_some_and(|index| self.documents[index].language.is_runnable());
+                    if ui
+                        .add_enabled_ui(runnable, |ui| {
+                            theme::rail_button(
+                                ui,
+                                Icon::Run,
+                                "Run Current File",
+                                self.terminal_visible && self.terminal_session == Session::Run,
+                            )
+                        })
+                        .inner
+                        .clicked()
+                    {
+                        self.run_active(ctx);
+                    }
+                    if theme::rail_button(
+                        ui,
+                        Icon::Terminal,
+                        "Terminal",
+                        self.terminal_visible && self.terminal_session == Session::Shell,
+                    )
+                    .clicked()
+                    {
+                        if self.terminal_visible && self.terminal_session != Session::Shell {
+                            self.terminal_session = Session::Shell;
+                            self.ensure_shell(ctx, false);
+                            self.terminal_focus = true;
+                        } else {
+                            self.terminal_session = Session::Shell;
+                            self.toggle_terminal(ctx);
+                        }
+                    }
+                    ui.with_layout(Layout::bottom_up(Align::Center), |ui| {
+                        let button =
+                            theme::rail_button(ui, Icon::Settings, "Workspace Settings", false);
+                        egui::Popup::menu(&button).show(|ui| {
+                            ui.label(theme::eyebrow("WORKSPACE"));
+                            ui.checkbox(&mut self.sidebar_visible, "Show sidebar");
+                            ui.checkbox(&mut self.editor.show_minimap, "Show minimap");
+                            if ui
+                                .selectable_label(self.terminal_visible, "Show terminal")
+                                .clicked()
+                            {
+                                self.toggle_terminal(ctx);
+                                ui.close();
+                            }
+                        });
+                    });
+                });
+            });
+    }
+
+    fn sidebar(&mut self, ctx: &Context) {
+        if !self.sidebar_visible {
             return;
         }
         let mut open = None;
         let mut browse = false;
         let mut new = false;
-        let selected = self
-            .selected_index()
-            .and_then(|index| self.documents[index].path.as_deref());
-        egui::SidePanel::left("explorer")
+        let mut outline_line = None;
+        let current = self.selected_index();
+        let selected = current.and_then(|index| self.documents[index].path.as_deref());
+        let mode = self.sidebar;
+        egui::SidePanel::left("sidebar")
             .resizable(true)
-            .default_width(238.0)
-            .width_range(184.0..=380.0)
+            .default_width(223.0)
+            .width_range(170.0..=365.0)
             .frame(
                 egui::Frame::new()
                     .fill(theme::SIDEBAR)
-                    .inner_margin(egui::Margin::symmetric(10, 8)),
+                    .inner_margin(egui::Margin::symmetric(9, 6)),
             )
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    ui.add_space(5.0);
-                    ui.label(theme::eyebrow("EXPLORER"));
+                    ui.add_space(4.0);
+                    ui.label(theme::eyebrow(if mode == Sidebar::Explorer {
+                        "EXPLORER"
+                    } else {
+                        "GIT CHANGES"
+                    }));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if let Some(workspace) = &mut self.workspace
-                            && theme::button(ui, Icon::Refresh, "", false, "Refresh files")
-                                .clicked()
-                        {
-                            workspace.refresh();
+                        if theme::button(ui, Icon::Refresh, "", false, "Refresh").clicked() {
+                            if mode == Sidebar::Changes {
+                                self.git_changes.refresh(
+                                    self.workspace
+                                        .as_ref()
+                                        .map(|workspace| workspace.root.as_path()),
+                                    ctx,
+                                );
+                            } else if let Some(workspace) = &mut self.workspace {
+                                workspace.refresh();
+                            }
                         }
-                        new = theme::button(ui, Icon::Plus, "", false, "New File").clicked();
+                        if mode == Sidebar::Explorer {
+                            new = theme::button(ui, Icon::Plus, "", false, "New File").clicked();
+                        }
                     });
                 });
                 theme::rule(ui);
-                ui.add_space(10.0);
+                ui.add_space(8.0);
+                if mode == Sidebar::Changes {
+                    open = self.git_changes.show(ui).and_then(|path| {
+                        self.workspace
+                            .as_ref()
+                            .map(|workspace| workspace.root.join(path))
+                    });
+                    return;
+                }
+                outline_line =
+                    workspace_view::outline(ui, current.map(|index| &self.documents[index]));
                 if let Some(workspace) = &mut self.workspace {
                     let root = workspace.root.clone();
                     ui.horizontal(|ui| {
                         ui.add_space(6.0);
-                        let (rect, _) = ui.allocate_exact_size(Vec2::splat(16.0), Sense::hover());
-                        theme::draw(ui, rect, Icon::Folder, theme::MINT);
+                        let (rect, _) = ui.allocate_exact_size(Vec2::splat(15.0), Sense::hover());
+                        theme::draw(ui, rect, Icon::Folder, theme::ACCENT);
                         ui.add(
-                            egui::Label::new(RichText::new(file_name(&root)).size(14.0).strong())
+                            egui::Label::new(RichText::new(file_name(&root)).size(13.0).strong())
                                 .truncate(),
                         )
                         .on_hover_text(root.display().to_string());
@@ -702,6 +858,11 @@ impl Studio {
         if new {
             self.new_document(Language::Plain);
         }
+        if let Some(line) = outline_line
+            && let Some(index) = self.selected_index()
+        {
+            self.editor.go_to_line(&self.documents[index], line);
+        }
     }
 
     fn terminal_panel(&mut self, ctx: &Context) {
@@ -710,11 +871,19 @@ impl Studio {
         }
         let mut close = false;
         let mut restart = false;
-        egui::TopBottomPanel::bottom("terminal")
-            .resizable(true)
-            .default_height(218.0)
-            .min_height(125.0)
-            .max_height(430.0)
+        let mut profile = None;
+        let mut expand = false;
+        let panel = if self.terminal_expanded {
+            egui::TopBottomPanel::bottom("terminal-expanded")
+                .exact_height((ctx.available_rect().height() - 69.0).max(125.0))
+        } else {
+            egui::TopBottomPanel::bottom("terminal")
+                .resizable(true)
+                .default_height(218.0)
+                .min_height(125.0)
+                .max_height(430.0)
+        };
+        panel
             .frame(
                 egui::Frame::new()
                     .fill(theme::TERMINAL)
@@ -723,71 +892,113 @@ impl Studio {
             .show(ctx, |ui| {
                 egui::Frame::new()
                     .fill(theme::HEADER)
-                    .inner_margin(egui::Margin::symmetric(10, 3))
+                    .inner_margin(egui::Margin::symmetric(8, 2))
                     .show(ui, |ui| {
-                        ui.set_height(29.0);
+                        ui.set_height(30.0);
                         ui.horizontal_centered(|ui| {
-                            let (mark, _) =
-                                ui.allocate_exact_size(Vec2::splat(16.0), Sense::hover());
-                            theme::draw(ui, mark, Icon::Terminal, theme::MINT);
-                            if ui
-                                .selectable_label(self.terminal_session == Session::Shell, "Shell")
-                                .clicked()
+                            if theme::button(
+                                ui,
+                                Icon::Terminal,
+                                "Terminal",
+                                self.terminal_session == Session::Shell,
+                                "Interactive Terminal",
+                            )
+                            .clicked()
                             {
                                 self.terminal_session = Session::Shell;
                                 self.ensure_shell(ctx, false);
                                 self.terminal_focus = true;
                             }
-                            if self.run.is_some()
-                                && ui
-                                    .selectable_label(self.terminal_session == Session::Run, "Run")
-                                    .clicked()
+                            if theme::button(
+                                ui,
+                                Icon::Run,
+                                "Run Output",
+                                self.terminal_session == Session::Run,
+                                "Compiler and program output",
+                            )
+                            .clicked()
                             {
                                 self.terminal_session = Session::Run;
                                 self.terminal_focus = true;
                             }
-                            let info = match self.terminal_session {
-                                Session::Shell => {
-                                    self.shell.as_ref().and_then(Terminal::exit).or_else(|| {
-                                        self.shell_root
-                                            .as_ref()
-                                            .map(|root| root.display().to_string())
-                                    })
-                                }
-                                Session::Run => self.run.as_ref().and_then(Terminal::exit),
-                            };
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                 close = theme::button(ui, Icon::Close, "", false, "Hide Terminal")
                                     .clicked();
-                                if self.terminal_session == Session::Shell {
-                                    restart = theme::button(
-                                        ui,
-                                        Icon::Refresh,
-                                        "",
-                                        false,
-                                        "Restart Shell in the current project folder",
-                                    )
-                                    .clicked();
-                                } else if let Some(run) = &mut self.run
-                                    && run.exit().is_none()
-                                    && theme::button(
-                                        ui,
-                                        Icon::Stop,
-                                        "Stop",
-                                        false,
-                                        "Interrupt the running program",
-                                    )
-                                    .clicked()
-                                {
-                                    run.interrupt();
-                                }
-                                if let Some(info) = info {
-                                    ui.add(
-                                        egui::Label::new(
-                                            RichText::new(info).size(11.0).color(theme::MUTED),
+                                let (action, label) = if self.terminal_expanded {
+                                    (Icon::Restore, "Restore Panel")
+                                } else {
+                                    (Icon::Expand, "Expand Panel")
+                                };
+                                expand = theme::button(ui, action, "", false, label).clicked();
+                                match self.terminal_session {
+                                    Session::Shell => {
+                                        restart = theme::button(
+                                            ui,
+                                            Icon::Refresh,
+                                            "",
+                                            false,
+                                            "Restart Shell in the current project folder",
                                         )
-                                        .truncate(),
-                                    );
+                                        .clicked();
+                                        ui.menu_button(self.shell_profile.label(), |ui| {
+                                            ui.label(theme::eyebrow("START A SHELL"));
+                                            for candidate in ShellProfile::ALL {
+                                                if ui
+                                                    .selectable_label(
+                                                        self.shell_profile == *candidate,
+                                                        candidate.label(),
+                                                    )
+                                                    .clicked()
+                                                {
+                                                    profile = Some(*candidate);
+                                                    ui.close();
+                                                }
+                                            }
+                                        })
+                                        .response
+                                        .on_hover_text(
+                                            self.shell_root.as_ref().map_or_else(
+                                                || "Choose a shell profile".to_owned(),
+                                                |path| path.display().to_string(),
+                                            ),
+                                        );
+                                        if let Some(exit) =
+                                            self.shell.as_ref().and_then(Terminal::exit)
+                                        {
+                                            ui.add(
+                                                egui::Label::new(
+                                                    RichText::new(exit)
+                                                        .size(11.0)
+                                                        .color(theme::MUTED),
+                                                )
+                                                .truncate(),
+                                            );
+                                        }
+                                    }
+                                    Session::Run => {
+                                        if let Some(run) = &self.run {
+                                            if let Some(exit) = run.exit() {
+                                                ui.add(
+                                                    egui::Label::new(
+                                                        RichText::new(exit)
+                                                            .size(11.0)
+                                                            .color(theme::MUTED),
+                                                    )
+                                                    .truncate(),
+                                                );
+                                            } else if theme::button(
+                                                ui,
+                                                Icon::Stop,
+                                                "Stop",
+                                                false,
+                                                "Interrupt the running program",
+                                            )
+                                            .clicked()
+                                            {
+                                                run.interrupt();
+                                            }
+                                        }
+                                    }
                                 }
                             });
                         });
@@ -804,16 +1015,28 @@ impl Studio {
                         std::mem::take(&mut self.terminal_focus),
                     );
                 } else {
-                    ui.label(
-                        RichText::new("Shell unavailable. Use Restart Shell to retry.")
-                            .color(theme::MUTED),
-                    );
+                    let message = if self.terminal_session == Session::Run {
+                        "Run a file to see its output here."
+                    } else {
+                        "Start a shell from the profile menu."
+                    };
+                    egui::Frame::new()
+                        .inner_margin(egui::Margin::symmetric(13, 8))
+                        .show(ui, |ui| {
+                            ui.label(RichText::new(message).color(theme::MUTED))
+                        });
                 }
             });
         if close {
             self.toggle_terminal(ctx);
         }
-        if restart {
+        if expand {
+            self.terminal_expanded = !self.terminal_expanded;
+        }
+        if let Some(profile) = profile {
+            self.start_shell(ctx, profile);
+            self.terminal_focus = true;
+        } else if restart {
             self.ensure_shell(ctx, true);
             self.terminal_focus = true;
         }
@@ -874,7 +1097,7 @@ impl Studio {
                             if picked {
                                 painter.line_segment(
                                     [rect.left_top(), rect.right_top()],
-                                    Stroke::new(2.0_f32, theme::MINT),
+                                    Stroke::new(2.0_f32, theme::ACCENT),
                                 );
                             }
                             let badge = egui::Rect::from_center_size(
@@ -948,7 +1171,7 @@ impl Studio {
                     ui.vertical(|ui| {
                         ui.set_width(width - 16.0);
                         let (mark, _) = ui.allocate_exact_size(Vec2::splat(52.0), Sense::hover());
-                        theme::draw(ui, mark, Icon::Brand, theme::MINT);
+                        theme::draw(ui, mark, Icon::Brand, theme::ACCENT);
                         ui.add_space(6.0);
                         ui.label(RichText::new("PersStudio").size(42.0).strong());
                         ui.label(
@@ -1042,7 +1265,7 @@ impl Studio {
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 let save = ui
-                    .button(RichText::new("Save").color(theme::MINT))
+                    .button(RichText::new("Save").color(theme::ACCENT))
                     .clicked();
                 let discard = ui.button("Discard").clicked();
                 let cancel = ui.button("Cancel").clicked();
@@ -1089,7 +1312,8 @@ impl eframe::App for Studio {
         self.shortcuts(ctx);
         self.toolbar(ctx);
         self.status(ctx);
-        self.explorer(ctx);
+        self.activity_rail(ctx);
+        self.sidebar(ctx);
         self.terminal_panel(ctx);
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(theme::EDITOR))
@@ -1108,7 +1332,7 @@ impl eframe::App for Studio {
                                         RichText::new(message).size(12.0).color(if *error {
                                             theme::AMBER
                                         } else {
-                                            theme::MINT
+                                            theme::ACCENT
                                         }),
                                     )
                                     .truncate(),
@@ -1187,7 +1411,7 @@ fn tree(
                 rect,
                 4,
                 if active {
-                    theme::GREEN
+                    theme::SELECTED
                 } else if response.hovered() {
                     theme::SURFACE
                 } else {

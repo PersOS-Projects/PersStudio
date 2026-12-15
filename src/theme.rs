@@ -3,18 +3,19 @@ use eframe::egui::{
     Stroke, Ui, Vec2,
 };
 
-pub const BASE: Color32 = Color32::from_rgb(15, 21, 22);
-pub const HEADER: Color32 = Color32::from_rgb(22, 30, 30);
-pub const SIDEBAR: Color32 = Color32::from_rgb(19, 27, 27);
-pub const EDITOR: Color32 = Color32::from_rgb(16, 23, 24);
-pub const TERMINAL: Color32 = Color32::from_rgb(12, 18, 19);
-pub const SURFACE: Color32 = Color32::from_rgb(29, 42, 42);
-pub const LINE: Color32 = Color32::from_rgb(40, 56, 55);
-pub const TEXT: Color32 = Color32::from_rgb(222, 234, 229);
-pub const MUTED: Color32 = Color32::from_rgb(146, 171, 162);
-pub const DIM: Color32 = Color32::from_rgb(107, 134, 128);
-pub const MINT: Color32 = Color32::from_rgb(125, 232, 183);
-pub const GREEN: Color32 = Color32::from_rgb(30, 68, 56);
+pub const BASE: Color32 = Color32::from_rgb(22, 23, 30);
+pub const RAIL: Color32 = Color32::from_rgb(28, 29, 39);
+pub const HEADER: Color32 = Color32::from_rgb(27, 28, 37);
+pub const SIDEBAR: Color32 = Color32::from_rgb(25, 26, 34);
+pub const EDITOR: Color32 = Color32::from_rgb(20, 21, 28);
+pub const TERMINAL: Color32 = Color32::from_rgb(17, 18, 24);
+pub const SURFACE: Color32 = Color32::from_rgb(34, 36, 48);
+pub const LINE: Color32 = Color32::from_rgb(47, 49, 64);
+pub const TEXT: Color32 = Color32::from_rgb(231, 231, 240);
+pub const MUTED: Color32 = Color32::from_rgb(167, 170, 192);
+pub const DIM: Color32 = Color32::from_rgb(121, 125, 151);
+pub const ACCENT: Color32 = Color32::from_rgb(174, 166, 255);
+pub const SELECTED: Color32 = Color32::from_rgb(50, 45, 80);
 pub const AMBER: Color32 = Color32::from_rgb(241, 196, 128);
 
 pub fn install(ctx: &Context) {
@@ -24,18 +25,18 @@ pub fn install(ctx: &Context) {
     visuals.window_fill = HEADER;
     visuals.extreme_bg_color = TERMINAL;
     visuals.faint_bg_color = SURFACE;
-    visuals.selection.bg_fill = Color32::from_rgb(48, 91, 77);
-    visuals.selection.stroke = Stroke::new(1.0_f32, MINT);
-    visuals.text_cursor.stroke = Stroke::new(1.6_f32, MINT);
+    visuals.selection.bg_fill = Color32::from_rgb(65, 58, 112);
+    visuals.selection.stroke = Stroke::new(1.0_f32, ACCENT);
+    visuals.text_cursor.stroke = Stroke::new(1.6_f32, ACCENT);
     visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, LINE);
     visuals.widgets.inactive.bg_fill = SURFACE;
     visuals.widgets.inactive.weak_bg_fill = SURFACE;
-    visuals.widgets.hovered.bg_fill = GREEN;
-    visuals.widgets.hovered.weak_bg_fill = GREEN;
+    visuals.widgets.hovered.bg_fill = SELECTED;
+    visuals.widgets.hovered.weak_bg_fill = SELECTED;
     visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, LINE);
-    visuals.widgets.active.bg_fill = GREEN;
-    visuals.widgets.active.weak_bg_fill = GREEN;
-    visuals.widgets.active.bg_stroke = Stroke::new(1.0_f32, MINT);
+    visuals.widgets.active.bg_fill = SELECTED;
+    visuals.widgets.active.weak_bg_fill = SELECTED;
+    visuals.widgets.active.bg_stroke = Stroke::new(1.0_f32, ACCENT);
     ctx.set_visuals(visuals);
     ctx.style_mut(|style| {
         style.spacing.item_spacing = Vec2::new(8.0, 7.0);
@@ -64,11 +65,15 @@ pub enum Icon {
     Run,
     Close,
     Refresh,
-    Panel,
     Plus,
     Stop,
     Up,
     Down,
+    Search,
+    Branch,
+    Settings,
+    Expand,
+    Restore,
 }
 
 pub fn draw(ui: &Ui, rect: Rect, icon: Icon, color: Color32) {
@@ -92,10 +97,51 @@ pub fn draw(ui: &Ui, rect: Rect, icon: Icon, color: Color32) {
     };
     match icon {
         Icon::Brand => {
-            painter.rect_filled(rect, rect.width() * 0.26, GREEN);
+            painter.rect_filled(rect, rect.width() * 0.26, SELECTED);
             path(&[(7.0, 6.0), (3.4, 10.0), (7.0, 14.0)]);
             path(&[(13.0, 6.0), (16.6, 10.0), (13.0, 14.0)]);
             path(&[(11.4, 5.0), (8.6, 15.0)]);
+        }
+        Icon::Search => {
+            painter.circle_stroke(at(8.7, 8.7), rect.width() * 0.275, stroke);
+            path(&[(12.6, 12.6), (17.2, 17.2)]);
+        }
+        Icon::Branch => {
+            path(&[
+                (6.0, 7.0),
+                (6.0, 14.0),
+                (9.5, 11.0),
+                (14.0, 11.0),
+                (14.0, 7.0),
+            ]);
+            for (x, y) in [(6.0, 4.5), (14.0, 4.5), (6.0, 16.5)] {
+                painter.circle_stroke(at(x, y), rect.width() * 0.112, stroke);
+            }
+        }
+        Icon::Settings => {
+            painter.circle_stroke(at(10.0, 10.0), rect.width() * 0.19, stroke);
+            for (x1, y1, x2, y2) in [
+                (10., 2.3, 10., 5.),
+                (10., 15., 10., 17.7),
+                (2.3, 10., 5., 10.),
+                (15., 10., 17.7, 10.),
+                (4.6, 4.6, 6.3, 6.3),
+                (13.7, 13.7, 15.4, 15.4),
+                (13.7, 6.3, 15.4, 4.6),
+                (4.6, 15.4, 6.3, 13.7),
+            ] {
+                path(&[(x1, y1), (x2, y2)]);
+            }
+        }
+        Icon::Expand => {
+            path(&[(3.7, 8.2), (3.7, 3.7), (8.2, 3.7)]);
+            path(&[(11.8, 3.7), (16.3, 3.7), (16.3, 8.2)]);
+            path(&[(16.3, 11.8), (16.3, 16.3), (11.8, 16.3)]);
+            path(&[(8.2, 16.3), (3.7, 16.3), (3.7, 11.8)]);
+        }
+        Icon::Restore => {
+            box_at(5., 6., 16., 16.);
+            path(&[(3.0, 12.5), (3.0, 3.0), (12.5, 3.0)]);
         }
         Icon::File => {
             path(&[
@@ -152,10 +198,6 @@ pub fn draw(ui: &Ui, rect: Rect, icon: Icon, color: Color32) {
             ]);
             path(&[(15.5, 3.3), (15.5, 8.0), (10.9, 8.0)]);
         }
-        Icon::Panel => {
-            box_at(2.5, 3.5, 17.5, 16.5);
-            path(&[(7.7, 4.0), (7.7, 16.0)]);
-        }
         Icon::Plus => {
             path(&[(10.0, 4.5), (10.0, 15.5)]);
             path(&[(4.5, 10.0), (15.5, 10.0)]);
@@ -170,7 +212,7 @@ pub fn draw(ui: &Ui, rect: Rect, icon: Icon, color: Color32) {
 
 pub fn button(ui: &mut Ui, icon: Icon, label: &str, primary: bool, tooltip: &str) -> Response {
     let font = FontId::proportional(13.0);
-    let color = if primary { MINT } else { TEXT };
+    let color = if primary { ACCENT } else { TEXT };
     let text = ui.painter().layout_no_wrap(label.to_owned(), font, color);
     let width = if label.is_empty() {
         30.0
@@ -180,7 +222,11 @@ pub fn button(ui: &mut Ui, icon: Icon, label: &str, primary: bool, tooltip: &str
     let response = ui.add_sized(
         [width, 29.0],
         Button::new("")
-            .fill(if primary { GREEN } else { Color32::TRANSPARENT })
+            .fill(if primary {
+                SELECTED
+            } else {
+                Color32::TRANSPARENT
+            })
             .stroke(Stroke::NONE)
             .corner_radius(6),
     );
@@ -190,7 +236,7 @@ pub fn button(ui: &mut Ui, icon: Icon, label: &str, primary: bool, tooltip: &str
             ui,
             Rect::from_min_size(origin, Vec2::splat(14.0)),
             icon,
-            if primary { MINT } else { MUTED },
+            if primary { ACCENT } else { MUTED },
         );
         if !label.is_empty() {
             let pos = response.rect.left_center() + Vec2::new(29.0, -text.size().y / 2.0);
@@ -205,6 +251,32 @@ pub fn button(ui: &mut Ui, icon: Icon, label: &str, primary: bool, tooltip: &str
         )
     });
     response.on_hover_text(tooltip)
+}
+
+pub fn rail_button(ui: &mut Ui, icon: Icon, label: &str, active: bool) -> Response {
+    let response = ui.add_sized(
+        [36.0, 36.0],
+        Button::new("")
+            .fill(if active {
+                SELECTED
+            } else {
+                Color32::TRANSPARENT
+            })
+            .stroke(if active {
+                Stroke::new(1.0_f32, ACCENT.gamma_multiply(0.55))
+            } else {
+                Stroke::NONE
+            })
+            .corner_radius(9),
+    );
+    draw(
+        ui,
+        at_center(response.rect, 20.0),
+        icon,
+        if active { ACCENT } else { MUTED },
+    );
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
+    response.on_hover_text(label)
 }
 
 pub fn rule(ui: &mut Ui) {

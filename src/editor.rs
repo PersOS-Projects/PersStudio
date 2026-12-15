@@ -121,6 +121,13 @@ impl Editor {
         self.search_action = Some(self.search.close());
     }
 
+    pub fn go_to_line(&mut self, document: &Document, line: usize) {
+        if let Some(caret) = crate::editor_search::line_start(&document.text, line) {
+            self.search.close();
+            self.search_action = Some(Action::GoTo(caret));
+        }
+    }
+
     pub fn show(&mut self, ui: &mut Ui, document: &mut Document, other_text: &[&str], focus: bool) {
         let id = egui::Id::new(("editor", document.id));
         if focus && !self.search.visible() {
@@ -334,7 +341,7 @@ impl Editor {
                         start_y + (index as f32 + 0.5) * line_height,
                     );
                     let color = if index + 1 == document.line_column.0 {
-                        theme::MINT
+                        theme::ACCENT
                     } else {
                         theme::DIM
                     };
@@ -539,7 +546,7 @@ impl Editor {
                             let (rect, response) = ui
                                 .allocate_exact_size(Vec2::new(245.0, 24.0), egui::Sense::click());
                             if index == self.selected || response.hovered() {
-                                ui.painter().rect_filled(rect, 4, theme::GREEN);
+                                ui.painter().rect_filled(rect, 4, theme::SELECTED);
                             }
                             ui.painter().text(
                                 rect.left_center() + Vec2::new(8.0, 0.0),

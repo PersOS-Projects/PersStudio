@@ -1,0 +1,38 @@
+pkgname=persstudio
+pkgver=${PERSSTUDIO_VERSION:?Set PERSSTUDIO_VERSION to the Cargo.toml version}
+pkgrel=1
+pkgdesc='Native code editor and terminal from the PersOS project'
+arch=('x86_64')
+url='https://github.com/PersOS-Projects/PersStudio'
+depends=('glibc' 'gcc-libs' 'libglvnd' 'libx11' 'libxcb' 'libxcursor' 'libxi' 'libxrandr' 'libxkbcommon' 'libxkbcommon-x11' 'wayland' 'xdg-desktop-portal')
+makedepends=('rust')
+optdepends=('xdg-desktop-portal-gtk: file dialogs on GTK desktops'
+            'xdg-desktop-portal-kde: file dialogs on Plasma'
+            'gcc: compile C and C++ source files'
+            'python: run Python source files'
+            'rust: compile and run Rust source files')
+options=('!debug')
+source=("persstudio-$pkgver.tar.gz")
+sha256sums=("${PERSSTUDIO_SOURCE_SHA256:?Set PERSSTUDIO_SOURCE_SHA256 to the source archive checksum}")
+
+prepare() {
+    cd "$srcdir/persstudio-$pkgver"
+    cargo fetch --locked
+}
+
+build() {
+    cd "$srcdir/persstudio-$pkgver"
+    cargo build --frozen --release
+}
+
+check() {
+    cd "$srcdir/persstudio-$pkgver"
+    cargo test --frozen
+}
+
+package() {
+    cd "$srcdir/persstudio-$pkgver"
+    install -Dm755 target/release/persstudio "$pkgdir/usr/bin/persstudio"
+    install -Dm644 packaging/arch/persstudio.desktop "$pkgdir/usr/share/applications/persstudio.desktop"
+    install -Dm644 README.md "$pkgdir/usr/share/doc/persstudio/README.md"
+}

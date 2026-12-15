@@ -13,6 +13,67 @@ use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_s
 
 use crate::theme;
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub enum ShellProfile {
+    #[default]
+    System,
+    #[cfg(windows)]
+    CommandPrompt,
+    #[cfg(not(windows))]
+    Bash,
+    #[cfg(not(windows))]
+    Sh,
+}
+
+impl ShellProfile {
+    #[cfg(windows)]
+    pub const ALL: &[Self] = &[Self::System, Self::CommandPrompt];
+    #[cfg(not(windows))]
+    pub const ALL: &[Self] = &[Self::System, Self::Bash, Self::Sh];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            #[cfg(windows)]
+            Self::System => "PowerShell",
+            #[cfg(windows)]
+            Self::CommandPrompt => "Command Prompt",
+            #[cfg(not(windows))]
+            Self::System => "Default shell",
+            #[cfg(not(windows))]
+            Self::Bash => "Bash",
+            #[cfg(not(windows))]
+            Self::Sh => "POSIX sh",
+        }
+    }
+
+    fn command(self) -> CommandBuilder {
+        #[cfg(windows)]
+        return match self {
+            Self::System => {
+                let mut command = CommandBuilder::new("powershell.exe");
+                command.arg("-NoLogo");
+                command
+            }
+            Self::CommandPrompt => {
+                CommandBuilder::new(env::var_os("COMSPEC").unwrap_or_else(|| "cmd.exe".into()))
+            }
+        };
+        #[cfg(not(windows))]
+        {
+            let program = match self {
+                Self::System => env::var_os("SHELL")
+                    .filter(|shell| !shell.is_empty())
+                    .unwrap_or_else(|| "/bin/sh".into()),
+                Self::Bash => "/bin/bash".into(),
+                Self::Sh => "/bin/sh".into(),
+            };
+            let mut command = CommandBuilder::new(program);
+            command.arg("-i");
+            command
+        }
+    }
+}
+
 struct Display {
     parser: vt100::Parser,
     exit: Option<String>,
@@ -28,16 +89,8 @@ pub struct Terminal {
 }
 
 impl Terminal {
-    pub fn shell(root: &Path, ctx: &Context) -> Result<Self, String> {
-        #[cfg(windows)]
-        let program = env::var_os("COMSPEC").unwrap_or_else(|| "cmd.exe".into());
-        #[cfg(not(windows))]
-        let program = env::var_os("SHELL")
-            .filter(|shell| !shell.is_empty())
-            .unwrap_or_else(|| "/bin/sh".into());
-        let mut command = CommandBuilder::new(program);
-        #[cfg(not(windows))]
-        command.arg("-i");
+    pub fn shell(root: &Path, ctx: &Context, profile: ShellProfile) -> Result<Self, String> {
+        let mut command = profile.command();
         command.cwd(root);
         Self::spawn(command, ctx, None)
     }
@@ -244,7 +297,7 @@ impl Terminal {
                 cursor,
                 0,
                 if response.has_focus() {
-                    theme::MINT
+                    theme::ACCENT
                 } else {
                     theme::MUTED
                 },
@@ -257,7 +310,7 @@ impl Terminal {
                 Align2::RIGHT_TOP,
                 format!("↑ {} lines", screen.scrollback()),
                 font,
-                theme::MINT,
+                theme::ACCENT,
             );
         }
     }
