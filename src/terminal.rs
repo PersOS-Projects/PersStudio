@@ -2,7 +2,7 @@ use std::{
     env,
     io::{Read, Write},
     path::Path,
-    sync::{Arc, Mutex, mpsc},
+    sync::{Arc, Mutex, Weak, mpsc},
     thread,
 };
 
@@ -74,8 +74,39 @@ impl ShellProfile {
     }
 }
 
+struct TerminalReplies {
+    sender: Weak<mpsc::SyncSender<Vec<u8>>>,
+}
+
+impl vt100::Callbacks for TerminalReplies {
+    fn unhandled_csi(
+        &mut self,
+        screen: &mut vt100::Screen,
+        first: Option<u8>,
+        second: Option<u8>,
+        params: &[&[u16]],
+        command: char,
+    ) {
+        if command != 'n' || second.is_some() {
+            return;
+        }
+        let reply = match (first, params) {
+            (None, [parameter]) if *parameter == [5] => "\x1b[0n".to_owned(),
+            (None | Some(b'?'), [parameter]) if *parameter == [6] => {
+                let (row, column) = screen.cursor_position();
+                let prefix = if first.is_some() { "?" } else { "" };
+                format!("\x1b[{prefix}{};{}R", row + 1, column + 1)
+            }
+            _ => return,
+        };
+        if let Some(sender) = self.sender.upgrade() {
+            let _ = sender.try_send(reply.into_bytes());
+        }
+    }
+}
+
 struct Display {
-    parser: vt100::Parser,
+    parser: vt100::Parser<TerminalReplies>,
     exit: Option<String>,
     stop_requested: bool,
 }
@@ -85,7 +116,7 @@ pub struct Terminal {
     master: Option<Box<dyn MasterPty + Send>>,
     killer: Box<dyn ChildKiller + Send + Sync>,
     process_id: Option<u32>,
-    sender: Option<mpsc::SyncSender<Vec<u8>>>,
+    sender: Option<Arc<mpsc::SyncSender<Vec<u8>>>>,
     size: (u16, u16),
     _run_directory: Option<tempfile::TempDir>,
 }
@@ -124,15 +155,28 @@ impl Terminal {
             .master
             .take_writer()
             .map_err(|error| error.to_string())?;
-        let mut child = pair
-            .slave
-            .spawn_command(command)
-            .map_err(|error| error.to_string())?;
-        drop(pair.slave);
-        let killer = child.clone_killer();
-        let process_id = child.process_id();
+        let (sender, receiver) = mpsc::sync_channel::<Vec<u8>>(64);
+        let sender = Arc::new(sender);
+        thread::spawn(move || {
+            while let Ok(bytes) = receiver.recv() {
+                if writer
+                    .write_all(&bytes)
+                    .and_then(|()| writer.flush())
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        });
         let screen = Arc::new(Mutex::new(Display {
-            parser: vt100::Parser::new(size.0, size.1, 2000),
+            parser: vt100::Parser::new_with_callbacks(
+                size.0,
+                size.1,
+                2000,
+                TerminalReplies {
+                    sender: Arc::downgrade(&sender),
+                },
+            ),
             exit: None,
             stop_requested: false,
         }));
@@ -152,6 +196,13 @@ impl Terminal {
                 }
             }
         });
+        let mut child = pair
+            .slave
+            .spawn_command(command)
+            .map_err(|error| error.to_string())?;
+        drop(pair.slave);
+        let killer = child.clone_killer();
+        let process_id = child.process_id();
         let display = Arc::clone(&screen);
         let repaint = ctx.clone();
         // Waiting independently keeps a finished ConPTY session from appearing active
@@ -168,18 +219,6 @@ impl Terminal {
             });
             drop(display);
             repaint.request_repaint();
-        });
-        let (sender, receiver) = mpsc::sync_channel::<Vec<u8>>(64);
-        thread::spawn(move || {
-            while let Ok(bytes) = receiver.recv() {
-                if writer
-                    .write_all(&bytes)
-                    .and_then(|()| writer.flush())
-                    .is_err()
-                {
-                    break;
-                }
-            }
         });
         Ok(Self {
             screen,
@@ -587,6 +626,24 @@ fn ansi(color: vt100::Color, default: Color32) -> Color32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn terminal_answers_split_cursor_position_queries() {
+        let (sender, receiver) = mpsc::sync_channel(4);
+        let sender = Arc::new(sender);
+        let mut parser = vt100::Parser::new_with_callbacks(
+            24,
+            80,
+            0,
+            TerminalReplies {
+                sender: Arc::downgrade(&sender),
+            },
+        );
+        parser.process(b"\x1b[4;12H\x1b[");
+        parser.process(b"6n\x1b[?6n");
+        assert_eq!(receiver.try_recv().unwrap(), b"\x1b[4;12R");
+        assert_eq!(receiver.try_recv().unwrap(), b"\x1b[?4;12R");
+    }
 
     #[cfg(windows)]
     const FIXTURE_MARKER: &str = "PERSSTUDIO_CONPTY_TEST_MARKER";
