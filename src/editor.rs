@@ -1,0 +1,441 @@
+use std::sync::Arc;
+
+use eframe::egui::{
+    self, Align2, Context, FontId, Key, Layout, Modifiers, RichText, ScrollArea, TextEdit, Ui,
+    Vec2,
+    text::{CCursor, CCursorRange, LayoutJob, TextFormat},
+    text_edit::TextEditState,
+};
+use syntect::{highlighting::ThemeSet, parsing::SyntaxSet, util::LinesWithEndings};
+
+use crate::{
+    language::{self, Language, Suggestion},
+    theme,
+    workspace::Document,
+};
+
+const PADDING: f32 = 12.0;
+
+struct Highlighting {
+    syntaxes: SyntaxSet,
+    theme: syntect::highlighting::Theme,
+    cache: Option<(Language, String, Arc<egui::Galley>)>,
+}
+
+impl Default for Highlighting {
+    fn default() -> Self {
+        let mut themes = ThemeSet::load_defaults().themes;
+        Self {
+            syntaxes: SyntaxSet::load_defaults_newlines(),
+            theme: themes
+                .remove("base16-ocean.dark")
+                .expect("bundled syntax theme"),
+            cache: None,
+        }
+    }
+}
+
+impl Highlighting {
+    fn layout(
+        &mut self,
+        ui: &Ui,
+        text: &str,
+        language: Language,
+        format: &TextFormat,
+    ) -> Arc<egui::Galley> {
+        if let Some((cached_language, cached_text, galley)) = &self.cache
+            && *cached_language == language
+            && cached_text == text
+        {
+            return Arc::clone(galley);
+        }
+        let mut job = LayoutJob::default();
+        let syntax = self.syntaxes.find_syntax_by_extension(language.extension());
+        if let Some(syntax) =
+            syntax.filter(|_| language != Language::Plain && text.len() <= 256 * 1024)
+        {
+            let mut highlighter = syntect::easy::HighlightLines::new(syntax, &self.theme);
+            for line in LinesWithEndings::from(text) {
+                match highlighter.highlight_line(line, &self.syntaxes) {
+                    Ok(spans) => {
+                        for (style, part) in spans {
+                            let mut token = format.clone();
+                            let color = style.foreground;
+                            token.color = egui::Color32::from_rgb(color.r, color.g, color.b);
+                            job.append(part, 0.0, token);
+                        }
+                    }
+                    Err(_) => job.append(line, 0.0, format.clone()),
+                }
+            }
+        } else {
+            job.append(text, 0.0, format.clone());
+        }
+        job.break_on_newline = true;
+        let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
+        self.cache = Some((language, text.to_owned(), Arc::clone(&galley)));
+        galley
+    }
+}
+
+#[derive(Default)]
+pub struct Editor {
+    highlighting: Highlighting,
+    selected: usize,
+    expanded: Option<(u64, usize)>,
+    dismissed: Option<(u64, usize)>,
+    previous: Option<(u64, usize)>,
+}
+
+impl Editor {
+    pub fn show(&mut self, ui: &mut Ui, document: &mut Document, other_text: &[&str], focus: bool) {
+        let id = egui::Id::new(("editor", document.id));
+        if focus {
+            ui.memory_mut(|memory| memory.request_focus(id));
+        }
+        if ui.memory(|memory| memory.has_focus(id)) {
+            self.handle_keys(ui.ctx(), id, document, other_text);
+        }
+        let language = document.language;
+        let font = FontId::monospace(15.0);
+        let line_height = ui.fonts_mut(|fonts| fonts.row_height(&font)) + 5.0;
+        let format = TextFormat {
+            font_id: font.clone(),
+            color: theme::TEXT,
+            line_height: Some(line_height),
+            ..Default::default()
+        };
+        let line_count = document.text.bytes().filter(|&byte| byte == b'\n').count() + 1;
+        let gutter_width = 44.0 + line_count.ilog10() as f32 * 8.0;
+        let height = ui.available_height();
+        let width = ui.available_width();
+        let previous_line_column = document.line_column;
+        let mut popup = None;
+        ScrollArea::both()
+            .id_salt(id)
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                ui.horizontal_top(|ui| {
+                    let (gutter, _) = ui.allocate_exact_size(
+                        Vec2::new(
+                            gutter_width,
+                            height.max(PADDING * 2.0 + line_count as f32 * line_height),
+                        ),
+                        egui::Sense::hover(),
+                    );
+                    let mut layouter = |ui: &Ui, buffer: &dyn egui::TextBuffer, _: f32| {
+                        self.highlighting
+                            .layout(ui, buffer.as_str(), language, &format)
+                    };
+                    let output = TextEdit::multiline(&mut document.text)
+                        .id(id)
+                        .code_editor()
+                        .frame(false)
+                        .lock_focus(true)
+                        .margin(egui::Margin::symmetric(PADDING as i8, PADDING as i8))
+                        .desired_width((width - gutter_width - PADDING * 2.0 - 8.0).max(64.0))
+                        .desired_rows(((height - PADDING * 2.0) / line_height).max(1.0) as usize)
+                        .font(font.clone())
+                        .layouter(&mut layouter)
+                        .show(ui);
+                    if let Some(range) = output.cursor_range {
+                        let caret = range.primary.index;
+                        let before = &document.text[..language::byte_index(&document.text, caret)];
+                        let line = before.bytes().filter(|&byte| byte == b'\n').count() + 1;
+                        let column = before
+                            .rsplit('\n')
+                            .next()
+                            .unwrap_or_default()
+                            .chars()
+                            .count()
+                            + 1;
+                        document.line_column = (line, column);
+                        if output.response.has_focus() {
+                            let cursor = output
+                                .galley
+                                .pos_from_cursor(range.primary)
+                                .translate(output.galley_pos.to_vec2());
+                            if previous_line_column != document.line_column
+                                && !ui.clip_rect().contains_rect(cursor.expand(7.0))
+                            {
+                                ui.scroll_to_rect(cursor.expand(12.0), None);
+                            }
+                            if range.is_empty() && ui.clip_rect().contains(cursor.center()) {
+                                popup = Some((caret, cursor.left_bottom()));
+                            }
+                        }
+                        if output.response.changed() {
+                            self.selected = 0;
+                            self.dismissed = None;
+                        }
+                    }
+                    let painter = ui.painter();
+                    painter.rect_filled(gutter, 0, theme::SIDEBAR);
+                    painter.line_segment(
+                        [gutter.right_top(), gutter.right_bottom()],
+                        egui::Stroke::new(1.0_f32, theme::LINE),
+                    );
+                    let start_y = output.galley_pos.y;
+                    let first = ((ui.clip_rect().top() - start_y) / line_height)
+                        .floor()
+                        .max(0.0) as usize;
+                    let last = ((ui.clip_rect().bottom() - start_y) / line_height)
+                        .ceil()
+                        .max(0.0) as usize;
+                    for index in first..last.min(line_count) {
+                        let pos = egui::pos2(
+                            gutter.right() - 13.0,
+                            start_y + (index as f32 + 0.5) * line_height,
+                        );
+                        let color = if index + 1 == document.line_column.0 {
+                            theme::MINT
+                        } else {
+                            theme::DIM
+                        };
+                        painter.text(
+                            pos,
+                            Align2::RIGHT_CENTER,
+                            (index + 1).to_string(),
+                            FontId::monospace(12.0),
+                            color,
+                        );
+                    }
+                });
+            });
+        if let Some((caret, position)) = popup {
+            self.show_completion(ui.ctx(), id, document, other_text, caret, position);
+        }
+    }
+
+    fn handle_keys(
+        &mut self,
+        ctx: &Context,
+        id: egui::Id,
+        document: &mut Document,
+        other_text: &[&str],
+    ) {
+        let Some(mut state) = TextEdit::load_state(ctx, id) else {
+            return;
+        };
+        let Some(cursor) = state.cursor.char_range() else {
+            return;
+        };
+        // Tab is claimed by the editor; consume it before TextEdit's own indentation.
+        let (backtab, tab, manual) = ctx.input_mut(|input| {
+            (
+                input.consume_key(Modifiers::SHIFT, Key::Tab),
+                input.consume_key(Modifiers::NONE, Key::Tab),
+                input.consume_key(Modifiers::CTRL, Key::Space),
+            )
+        });
+        let anchor = (document.id, cursor.primary.index);
+        if manual {
+            self.expanded = Some(anchor);
+            self.dismissed = None;
+        }
+        let (word, prefix) = language::prefix_at(&document.text, cursor.primary.index);
+        let options = if cursor.is_empty() && self.visible(anchor, prefix) {
+            self.candidates(document, other_text, prefix)
+        } else {
+            Vec::new()
+        };
+        if !options.is_empty() {
+            self.selected = self.selected.min(options.len() - 1);
+            if ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::ArrowDown)) {
+                self.selected = (self.selected + 1) % options.len();
+            }
+            if ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::ArrowUp)) {
+                self.selected = (self.selected + options.len() - 1) % options.len();
+            }
+            if ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape)) {
+                self.dismissed = Some(anchor);
+            }
+            if tab && self.dismissed != Some(anchor) {
+                let candidate = &options[self.selected];
+                let (label, snippet) = (candidate.label.to_owned(), candidate.snippet);
+                let mut undo = state.undoer();
+                undo.add_undo(&(cursor, document.text.clone()));
+                let caret = language::apply_suggestion(&mut document.text, word, &label, snippet);
+                self.set_caret(ctx, id, document, &mut state, undo, caret);
+                return;
+            }
+        }
+        let enter = cursor.is_empty()
+            && ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Enter));
+        if tab || backtab || enter {
+            let range = cursor.as_sorted_char_range();
+            let from = language::byte_index(&document.text, range.start);
+            let to = language::byte_index(&document.text, range.end);
+            let line_start = document.text[..from]
+                .rfind('\n')
+                .map_or(0, |index| index + 1);
+            let mut undo = state.undoer();
+            undo.add_undo(&(cursor, document.text.clone()));
+            let caret = if backtab {
+                let leading = &document.text[line_start..];
+                let count = if leading.starts_with('\t') {
+                    1
+                } else {
+                    leading.bytes().take(4).take_while(|&ch| ch == b' ').count()
+                };
+                document
+                    .text
+                    .replace_range(line_start..line_start + count, "");
+                range.start.saturating_sub(count.min(from - line_start))
+            } else if enter {
+                let before = &document.text[line_start..from];
+                let mut indent: String = before
+                    .chars()
+                    .take_while(|ch| matches!(ch, ' ' | '\t'))
+                    .collect();
+                if before.trim_end().ends_with('{')
+                    || (document.language == Language::Python && before.trim_end().ends_with(':'))
+                {
+                    indent.push_str("    ");
+                }
+                document
+                    .text
+                    .replace_range(from..to, &format!("\n{indent}"));
+                range.start + indent.len() + 1
+            } else {
+                let col = document.text[line_start..from].chars().count();
+                let spaces = 4 - col % 4;
+                document.text.replace_range(from..to, &" ".repeat(spaces));
+                range.start + spaces
+            };
+            self.set_caret(ctx, id, document, &mut state, undo, caret);
+        }
+    }
+
+    fn candidates<'a>(
+        &self,
+        document: &'a Document,
+        other_text: &[&'a str],
+        prefix: &str,
+    ) -> Vec<Suggestion<'a>> {
+        language::suggestions(
+            document.language,
+            std::iter::once(document.text.as_str()).chain(other_text.iter().copied()),
+            prefix,
+        )
+    }
+
+    fn visible(&self, anchor: (u64, usize), prefix: &str) -> bool {
+        self.dismissed != Some(anchor)
+            && (prefix.chars().count() >= 2 || self.expanded == Some(anchor))
+    }
+
+    fn set_caret(
+        &mut self,
+        ctx: &Context,
+        id: egui::Id,
+        document: &Document,
+        state: &mut TextEditState,
+        mut undo: egui::util::undoer::Undoer<(CCursorRange, String)>,
+        caret: usize,
+    ) {
+        let selection = CCursorRange::one(CCursor::new(caret));
+        undo.add_undo(&(selection, document.text.clone()));
+        state.set_undoer(undo);
+        state.cursor.set_char_range(Some(selection));
+        state.clone().store(ctx, id);
+        self.dismissed = Some((document.id, caret));
+        self.expanded = None;
+        self.selected = 0;
+    }
+
+    fn show_completion(
+        &mut self,
+        ctx: &Context,
+        id: egui::Id,
+        document: &mut Document,
+        other_text: &[&str],
+        caret: usize,
+        position: egui::Pos2,
+    ) {
+        let anchor = (document.id, caret);
+        if self.previous != Some(anchor) {
+            self.selected = 0;
+            self.previous = Some(anchor);
+        }
+        let (range, prefix) = language::prefix_at(&document.text, caret);
+        if !self.visible(anchor, prefix) {
+            return;
+        }
+        let options = self.candidates(document, other_text, prefix);
+        if options.is_empty() {
+            return;
+        }
+        self.selected = self.selected.min(options.len() - 1);
+        let viewport = ctx.content_rect();
+        let estimated_height = 30.0 + options.len() as f32 * 26.0;
+        let x = position.x.min(viewport.right() - 272.0);
+        let y = if position.y + estimated_height <= viewport.bottom() - 22.0 {
+            position.y + 3.0
+        } else {
+            position.y - estimated_height - 25.0
+        };
+        let mut picked = None;
+        egui::Area::new(egui::Id::new("editor-completions"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(egui::pos2(x, y))
+            .show(ctx, |ui| {
+                egui::Frame::popup(ui.style())
+                    .fill(theme::HEADER)
+                    .stroke(egui::Stroke::new(1.0_f32, theme::LINE))
+                    .show(ui, |ui| {
+                        ui.set_width(245.0);
+                        ui.spacing_mut().item_spacing.y = 2.0;
+                        for (index, entry) in options.iter().enumerate() {
+                            let (rect, response) = ui
+                                .allocate_exact_size(Vec2::new(245.0, 24.0), egui::Sense::click());
+                            if index == self.selected || response.hovered() {
+                                ui.painter().rect_filled(rect, 4, theme::GREEN);
+                            }
+                            ui.painter().text(
+                                rect.left_center() + Vec2::new(8.0, 0.0),
+                                Align2::LEFT_CENTER,
+                                entry.label,
+                                FontId::monospace(13.0),
+                                theme::TEXT,
+                            );
+                            ui.painter().text(
+                                rect.right_center() - Vec2::new(8.0, 0.0),
+                                Align2::RIGHT_CENTER,
+                                if entry.snippet.is_some() {
+                                    "snippet"
+                                } else {
+                                    "word"
+                                },
+                                FontId::proportional(11.0),
+                                theme::MUTED,
+                            );
+                            if response.clicked() {
+                                picked = Some((entry.label.to_owned(), entry.snippet));
+                            }
+                        }
+                        ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.label(
+                                RichText::new("↑ ↓ Select   Tab Insert")
+                                    .size(11.0)
+                                    .color(theme::MUTED),
+                            )
+                        });
+                    });
+            });
+        if let Some((label, snippet)) = picked
+            && let Some(mut state) = TextEdit::load_state(ctx, id)
+        {
+            let mut undo = state.undoer();
+            undo.add_undo(&(
+                CCursorRange::one(CCursor::new(caret)),
+                document.text.clone(),
+            ));
+            let caret = language::apply_suggestion(&mut document.text, range, &label, snippet);
+            self.set_caret(ctx, id, document, &mut state, undo, caret);
+            ctx.memory_mut(|memory| memory.request_focus(id));
+            ctx.request_repaint();
+        }
+    }
+}
