@@ -588,31 +588,64 @@ fn ansi(color: vt100::Color, default: Color32) -> Color32 {
 mod tests {
     use super::*;
 
+    #[cfg(windows)]
+    const FIXTURE_MARKER: &str = "PERSSTUDIO_CONPTY_TEST_MARKER";
+
+    #[cfg(windows)]
+    #[test]
+    fn conpty_fixture() {
+        let Some(marker) = env::var_os(FIXTURE_MARKER) else {
+            return;
+        };
+        let mut child = std::process::Command::new("ping.exe")
+            .args(["-n", "45", "127.0.0.1"])
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        println!("PERSSTUDIO READY");
+        std::io::stdout().flush().unwrap();
+        std::fs::write(marker, child.id().to_string()).unwrap();
+        let _ = child.wait();
+    }
+
     #[test]
     fn stop_ends_running_session_and_reports_completion() {
-        #[cfg(unix)]
-        let mut command = CommandBuilder::new("/bin/sh");
-        #[cfg(unix)]
-        command.args(["-c", "trap '' INT TERM; echo 'READY'; sleep 45 & wait"]);
-        #[cfg(windows)]
-        let mut command = CommandBuilder::new("cmd.exe");
-        #[cfg(windows)]
-        command.args(["/d", "/c", "echo READY & ping -n 45 127.0.0.1 > nul"]);
         let temp = tempfile::tempdir().unwrap();
+        #[cfg(unix)]
+        let command = {
+            let mut command = CommandBuilder::new("/bin/sh");
+            command.args(["-c", "trap '' INT TERM; echo 'READY'; sleep 45 & wait"]);
+            command
+        };
+        #[cfg(windows)]
+        let (command, marker) = {
+            let marker = temp.path().join("child-pid");
+            let mut command = CommandBuilder::new(std::env::current_exe().unwrap());
+            command.args(["--exact", "terminal::tests::conpty_fixture", "--nocapture"]);
+            command.env(FIXTURE_MARKER, &marker);
+            (command, marker)
+        };
         let mut session = Terminal::run(command, &Context::default(), temp).unwrap();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
-        while !session
-            .screen
-            .lock()
-            .unwrap()
-            .parser
-            .screen()
-            .contents()
-            .contains("READY")
-        {
+        loop {
+            let (output, exit) = {
+                let display = session.screen.lock().unwrap();
+                (display.parser.screen().contents(), display.exit.clone())
+            };
+            #[cfg(unix)]
+            let started = output.contains("READY");
+            #[cfg(windows)]
+            let started = marker.is_file() && output.contains("PERSSTUDIO READY");
+            #[cfg(windows)]
+            if !started && std::time::Instant::now() >= deadline {
+                eprintln!("Windows fixture marker exists: {}", marker.is_file());
+            }
+            if started {
+                break;
+            }
             assert!(
-                std::time::Instant::now() < deadline,
-                "program did not start"
+                exit.is_none() && std::time::Instant::now() < deadline,
+                "program did not start, exit={exit:?}, terminal output={output:?}"
             );
             thread::sleep(std::time::Duration::from_millis(15));
         }
