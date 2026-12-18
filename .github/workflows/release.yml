@@ -118,39 +118,26 @@ jobs:
         timeout-minutes: 8
         run: cargo +stable-x86_64-pc-windows-msvc test --locked -- --nocapture
       - name: Build Windows x64
-        run: cargo +stable-x86_64-pc-windows-msvc build --locked --release --bins
+        run: cargo +stable-x86_64-pc-windows-msvc build --locked --release
       - name: Package and verify the portable app
         env:
           VERSION: ${{ needs.version.outputs.version }}
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           $archive = "dist/PersStudio-$env:VERSION-windows-x86_64.zip"
-          Compress-Archive -LiteralPath 'target/release/persstudio.exe','target/release/persstudio-runner.exe','README.md' -DestinationPath $archive
+          Compress-Archive -LiteralPath 'target/release/persstudio.exe','README.md' -DestinationPath $archive
           $portable = Join-Path $env:RUNNER_TEMP 'persstudio-portable'
           Expand-Archive -LiteralPath $archive -DestinationPath $portable
-          if (Get-ChildItem -LiteralPath $portable -Directory) {
-            throw 'The portable ZIP must put all files at the root.'
+          $entries = Get-ChildItem -LiteralPath $portable -Force
+          if ($entries.Count -ne 2 -or $entries.PSIsContainer -contains $true -or
+              $entries.Name -notcontains 'persstudio.exe' -or $entries.Name -notcontains 'README.md') {
+            throw 'The portable ZIP must contain only persstudio.exe and README.md at the root.'
           }
           $editor = Join-Path $portable 'persstudio.exe'
-          $runner = Join-Path $portable 'persstudio-runner.exe'
-          function Get-ExecutableSubsystem($path) {
-            $bytes = [IO.File]::ReadAllBytes((Resolve-Path -LiteralPath $path).Path)
-            $peHeader = [BitConverter]::ToInt32($bytes, 0x3c)
-            [BitConverter]::ToUInt16($bytes, $peHeader + 24 + 68)
-          }
-          if ((Get-ExecutableSubsystem $editor) -ne 2) {
+          $bytes = [IO.File]::ReadAllBytes($editor)
+          $peHeader = [BitConverter]::ToInt32($bytes, 0x3c)
+          if ([BitConverter]::ToUInt16($bytes, $peHeader + 24 + 68) -ne 2) {
             throw 'PersStudio must use the Windows GUI subsystem.'
-          }
-          if ((Get-ExecutableSubsystem $runner) -ne 3) {
-            throw 'The run helper must use the Windows console subsystem.'
-          }
-          $sample = Join-Path $env:RUNNER_TEMP 'PersStudio run test'
-          New-Item -ItemType Directory -Force -Path $sample | Out-Null
-          $source = Join-Path $sample 'main.rs'
-          Set-Content -LiteralPath $source -Value 'fn main() { println!("PERSSTUDIO_RUN_OK"); }'
-          $output = & $runner $source 'rs' $sample
-          if ($LASTEXITCODE -ne 0 -or $output -notcontains 'PERSSTUDIO_RUN_OK') {
-            throw "PersStudio's run helper failed its Rust smoke test: $output"
           }
       - uses: actions/upload-artifact@v7
         with:

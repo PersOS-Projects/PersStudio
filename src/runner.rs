@@ -1,4 +1,4 @@
-use std::{env, ffi::OsStr, io, path::Path};
+use std::{ffi::OsStr, io, path::Path};
 
 use portable_pty::CommandBuilder;
 
@@ -16,17 +16,17 @@ pub fn invocation(
     let folder = file
         .parent()
         .ok_or_else(|| io::Error::other("The file has no parent folder."))?;
-    let executable = env::current_exe()?;
+    #[cfg(not(windows))]
+    let executable = std::env::current_exe()?;
     #[cfg(windows)]
     let executable = {
-        let helper = executable.with_file_name("persstudio-runner.exe");
-        if !helper.is_file() {
-            return Err(io::Error::new(
-                io::ErrorKind::NotFound,
-                "Keep persstudio-runner.exe beside persstudio.exe. Extract the entire ZIP or build both binaries from source.",
-            ));
-        }
-        helper
+        // ConPTY starts a console executable while the editor stays a GUI executable.
+        let worker = output.join("console-worker.exe");
+        std::fs::write(
+            &worker,
+            include_bytes!(concat!(env!("OUT_DIR"), "/console-worker.exe")),
+        )?;
+        worker
     };
     let mut command = CommandBuilder::new(executable);
     #[cfg(not(windows))]

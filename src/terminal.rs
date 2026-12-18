@@ -118,7 +118,7 @@ pub struct Terminal {
     process_id: Option<u32>,
     sender: Option<Arc<mpsc::SyncSender<Vec<u8>>>>,
     size: (u16, u16),
-    _run_directory: Option<tempfile::TempDir>,
+    stop_tree_on_drop: bool,
 }
 
 impl Terminal {
@@ -205,12 +205,14 @@ impl Terminal {
         let process_id = child.process_id();
         let display = Arc::clone(&screen);
         let repaint = ctx.clone();
+        let stop_tree_on_drop = run_directory.is_some();
         // Waiting independently keeps a finished ConPTY session from appearing active
         // while its output pipe stays open.
         thread::spawn(move || {
             let status = child
                 .wait()
                 .map_or_else(|error| error.to_string(), |status| status.to_string());
+            drop(run_directory);
             let mut display = display.lock().unwrap();
             display.exit = Some(if display.stop_requested {
                 "Stopped".to_owned()
@@ -227,7 +229,7 @@ impl Terminal {
             process_id,
             sender: Some(sender),
             size,
-            _run_directory: run_directory,
+            stop_tree_on_drop,
         })
     }
 
@@ -402,7 +404,7 @@ impl Terminal {
 impl Drop for Terminal {
     fn drop(&mut self) {
         if self.exit().is_none() {
-            if self._run_directory.is_some() {
+            if self.stop_tree_on_drop {
                 let _ = self.stop();
             } else {
                 let _ = self.killer.kill();
@@ -663,6 +665,46 @@ mod tests {
         std::io::stdout().flush().unwrap();
         std::fs::write(marker, child.id().to_string()).unwrap();
         let _ = child.wait();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn run_uses_embedded_console_worker() {
+        let source_folder = tempfile::Builder::new()
+            .prefix("PersStudio run test ")
+            .tempdir()
+            .unwrap();
+        let source = source_folder.path().join("main.rs");
+        std::fs::write(&source, r#"fn main() { println!("PERSSTUDIO_RUN_OK"); }"#).unwrap();
+        let output = tempfile::tempdir().unwrap();
+        let output_path = output.path().to_owned();
+        let command = crate::runner::invocation(
+            &source,
+            crate::language::Language::Rust,
+            Some(source_folder.path()),
+            &output_path,
+        )
+        .unwrap();
+        let terminal = Terminal::run(command, &Context::default(), output).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        loop {
+            let display = terminal.screen.lock().unwrap();
+            let contents = display.parser.screen().contents();
+            if contents.contains("PERSSTUDIO_RUN_OK") && display.exit.is_some() {
+                assert!(
+                    !output_path.exists(),
+                    "run output directory was left behind"
+                );
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "run did not complete, exit={:?}, output={contents:?}",
+                display.exit
+            );
+            drop(display);
+            thread::sleep(std::time::Duration::from_millis(15));
+        }
     }
 
     #[test]
