@@ -90,6 +90,9 @@ jobs:
           contents=$(bsdtar -tf "$package")
           grep -Fx 'usr/bin/persstudio' <<< "$contents"
           grep -Fx 'usr/share/icons/hicolor/256x256/apps/persstudio.png' <<< "$contents"
+          launcher=$(bsdtar -xOf "$package" usr/share/applications/persstudio.desktop)
+          grep -Fx 'Icon=persstudio' <<< "$launcher"
+          grep -Fx 'Terminal=false' <<< "$launcher"
           install -m 0644 "$package" dist/
       - uses: actions/upload-artifact@v7
         with:

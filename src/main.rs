@@ -31,6 +31,7 @@ fn main() -> ExitCode {
         .expect("decode the bundled PersStudio app icon");
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
+            .with_app_id("persstudio")
             .with_icon(icon)
             .with_inner_size([1210.0, 790.0])
             .with_min_inner_size([720.0, 490.0]),
