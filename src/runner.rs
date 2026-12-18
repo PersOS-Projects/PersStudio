@@ -19,20 +19,14 @@ pub fn invocation(
     let executable = env::current_exe()?;
     #[cfg(windows)]
     let executable = {
-        let installed = executable
-            .with_file_name("libexec")
-            .join("persstudio-runner.exe");
-        let developer = executable.with_file_name("persstudio-runner.exe");
-        if installed.is_file() {
-            installed
-        } else if developer.is_file() {
-            developer
-        } else {
+        let helper = executable.with_file_name("persstudio-runner.exe");
+        if !helper.is_file() {
             return Err(io::Error::new(
                 io::ErrorKind::NotFound,
-                "The PersStudio run helper is missing. Extract the entire ZIP or build both binaries from source.",
+                "Keep persstudio-runner.exe beside persstudio.exe. Extract the entire ZIP or build both binaries from source.",
             ));
         }
+        helper
     };
     let mut command = CommandBuilder::new(executable);
     #[cfg(not(windows))]
