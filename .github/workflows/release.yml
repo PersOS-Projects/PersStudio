@@ -87,7 +87,9 @@ jobs:
               makepkg --syncdeps --noconfirm --cleanbuild
           )
           package="$build_dir/persstudio-$VERSION-1-x86_64.pkg.tar.zst"
-          bsdtar -tf "$package" | grep -Fx 'usr/bin/persstudio'
+          contents=$(bsdtar -tf "$package")
+          grep -Fx 'usr/bin/persstudio' <<< "$contents"
+          grep -Fx 'usr/share/icons/hicolor/256x256/apps/persstudio.png' <<< "$contents"
           install -m 0644 "$package" dist/
       - uses: actions/upload-artifact@v7
         with:
@@ -113,13 +115,39 @@ jobs:
         timeout-minutes: 8
         run: cargo +stable-x86_64-pc-windows-msvc test --locked -- --nocapture
       - name: Build Windows x64
-        run: cargo +stable-x86_64-pc-windows-msvc build --locked --release
+        run: cargo +stable-x86_64-pc-windows-msvc build --locked --release --bins
+      - name: Verify the GUI and terminal helper
+        run: |
+          function Get-ExecutableSubsystem($path) {
+            $bytes = [IO.File]::ReadAllBytes((Resolve-Path -LiteralPath $path).Path)
+            $peHeader = [BitConverter]::ToInt32($bytes, 0x3c)
+            [BitConverter]::ToUInt16($bytes, $peHeader + 24 + 68)
+          }
+          if ((Get-ExecutableSubsystem 'target/release/persstudio.exe') -ne 2) {
+            throw 'PersStudio must use the Windows GUI subsystem.'
+          }
+          if ((Get-ExecutableSubsystem 'target/release/persstudio-runner.exe') -ne 3) {
+            throw 'The run helper must use the Windows console subsystem.'
+          }
+          $sample = Join-Path $env:RUNNER_TEMP 'PersStudio run test'
+          New-Item -ItemType Directory -Force -Path $sample | Out-Null
+          $source = Join-Path $sample 'main.rs'
+          Set-Content -LiteralPath $source -Value 'fn main() { println!("PERSSTUDIO_RUN_OK"); }'
+          $output = & 'target/release/persstudio-runner.exe' $source 'rs' $sample
+          if ($LASTEXITCODE -ne 0 -or $output -notcontains 'PERSSTUDIO_RUN_OK') {
+            throw "PersStudio's run helper failed its Rust smoke test: $output"
+          }
       - name: Package the portable app
         env:
           VERSION: ${{ needs.version.outputs.version }}
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
-          Compress-Archive -LiteralPath 'target/release/persstudio.exe','README.md' -DestinationPath "dist/PersStudio-$env:VERSION-windows-x86_64.zip"
+          $portable = Join-Path $env:RUNNER_TEMP 'persstudio-portable'
+          $libexec = Join-Path $portable 'libexec'
+          New-Item -ItemType Directory -Force -Path $libexec | Out-Null
+          Copy-Item -LiteralPath 'target/release/persstudio.exe','README.md' -Destination $portable
+          Copy-Item -LiteralPath 'target/release/persstudio-runner.exe' -Destination $libexec
+          Compress-Archive -Path "$portable/*" -DestinationPath "dist/PersStudio-$env:VERSION-windows-x86_64.zip"
       - uses: actions/upload-artifact@v7
         with:
           name: windows-x86_64

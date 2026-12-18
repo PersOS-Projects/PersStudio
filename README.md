@@ -7,7 +7,7 @@ PersStudio is a native Rust code editor for C, C++, Python, PHP, and Rust. Open 
 Download the x86-64 build for your system from [GitHub Releases](https://github.com/PersOS-Projects/PersStudio/releases). Releases include checksums in `SHA256SUMS.txt`.
 
 - **Arch Linux / PersOS:** Run `sudo pacman -U ./persstudio-<version>-1-x86_64.pkg.tar.zst`, using the actual filename of the downloaded package. Launch PersStudio from your desktop menu or with `persstudio`.
-- **Windows:** Extract the portable ZIP and open `persstudio.exe`.
+- **Windows:** Extract the entire portable ZIP and open `persstudio.exe`. It opens directly into the editor.
 
 ## Build and launch
 
@@ -16,6 +16,8 @@ Install Rust 1.88 or later, then run from the project directory:
 ```sh
 cargo run --locked --release
 ```
+
+When building from source on Windows, run `cargo build --locked --release --bins` before launching `target/release/persstudio.exe`. This builds the companion executable used by **Run**.
 
 You can also open a folder or file at launch with `cargo run --locked --release -- path/to/project`. On Linux, PersStudio uses OpenGL and the desktop file chooser portal. A working `xdg-desktop-portal` backend is needed for file dialogs. Drag and drop works for opening files and folders as well.
 
