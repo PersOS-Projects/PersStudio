@@ -13,6 +13,7 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0.17763
 WizardStyle=modern
+WizardImageFile=wizard-banner.png
 LicenseFile=..\..\LICENSE
 InfoAfterFile=taskbar.txt
 SetupIconFile=..\..\assets\persstudio.ico
