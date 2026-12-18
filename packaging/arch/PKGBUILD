@@ -4,6 +4,7 @@ pkgrel=1
 pkgdesc='Native code editor and terminal from the PersOS project'
 arch=('x86_64')
 url='https://github.com/PersOS-Projects/PersStudio'
+license=('MIT')
 depends=('glibc' 'hicolor-icon-theme' 'gcc-libs' 'libglvnd' 'libx11' 'libxcb' 'libxcursor' 'libxi' 'libxrandr' 'libxkbcommon' 'libxkbcommon-x11' 'wayland' 'xdg-desktop-portal')
 makedepends=('rust')
 optdepends=('xdg-desktop-portal-gtk: file dialogs on GTK desktops'
@@ -37,4 +38,5 @@ package() {
     install -Dm644 packaging/arch/persstudio.desktop "$pkgdir/usr/share/applications/persstudio.desktop"
     install -Dm644 assets/persstudio.png "$pkgdir/usr/share/icons/hicolor/256x256/apps/persstudio.png"
     install -Dm644 README.md "$pkgdir/usr/share/doc/persstudio/README.md"
+    install -Dm644 LICENSE "$pkgdir/usr/share/licenses/persstudio/LICENSE"
 }

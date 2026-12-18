@@ -1,8 +1,9 @@
 [package]
 name = "persstudio"
-version = "0.1.5"
+version = "0.1.6"
 edition = "2024"
 rust-version = "1.88"
+license = "MIT"
 description = "A native code editor and terminal for the PersOS project"
 
 [dependencies]

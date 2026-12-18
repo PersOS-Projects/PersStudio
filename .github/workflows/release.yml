@@ -90,6 +90,7 @@ jobs:
           contents=$(bsdtar -tf "$package")
           grep -Fx 'usr/bin/persstudio' <<< "$contents"
           grep -Fx 'usr/share/icons/hicolor/256x256/apps/persstudio.png' <<< "$contents"
+          grep -Fx 'usr/share/licenses/persstudio/LICENSE' <<< "$contents"
           launcher=$(bsdtar -xOf "$package" usr/share/applications/persstudio.desktop)
           grep -Fx 'Icon=persstudio' <<< "$launcher"
           grep -Fx 'Terminal=false' <<< "$launcher"
@@ -119,25 +120,53 @@ jobs:
         run: cargo +stable-x86_64-pc-windows-msvc test --locked -- --nocapture
       - name: Build Windows x64
         run: cargo +stable-x86_64-pc-windows-msvc build --locked --release
-      - name: Package and verify the portable app
+      - name: Build and verify the Windows installer
         env:
           VERSION: ${{ needs.version.outputs.version }}
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
+          $compiler = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
+          & $compiler "/DAppVersion=$env:VERSION" 'packaging/windows/PersStudio.iss'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
           $archive = "dist/PersStudio-$env:VERSION-windows-x86_64.zip"
-          Compress-Archive -LiteralPath 'target/release/persstudio.exe','README.md' -DestinationPath $archive
-          $portable = Join-Path $env:RUNNER_TEMP 'persstudio-portable'
-          Expand-Archive -LiteralPath $archive -DestinationPath $portable
-          $entries = Get-ChildItem -LiteralPath $portable -Force
-          if ($entries.Count -ne 2 -or $entries.PSIsContainer -contains $true -or
-              $entries.Name -notcontains 'persstudio.exe' -or $entries.Name -notcontains 'README.md') {
-            throw 'The portable ZIP must contain only persstudio.exe and README.md at the root.'
+          Compress-Archive -LiteralPath 'dist/PersStudioInstaller.exe' -DestinationPath $archive
+          $extracted = Join-Path $env:RUNNER_TEMP 'PersStudio setup archive'
+          Expand-Archive -LiteralPath $archive -DestinationPath $extracted
+          $entries = @(Get-ChildItem -LiteralPath $extracted -Force)
+          if ($entries.Count -ne 1 -or $entries[0].PSIsContainer -or $entries[0].Name -ne 'PersStudioInstaller.exe') {
+            throw 'The Windows ZIP must contain only PersStudioInstaller.exe at the root.'
           }
-          $editor = Join-Path $portable 'persstudio.exe'
+
+          $destination = Join-Path $env:RUNNER_TEMP 'PersStudio test install'
+          $installer = $entries[0].FullName
+          $options = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART')
+          $installOptions = $options + @('/TASKS=desktopicon', ('/DIR="' + $destination + '"'))
+          $install = Start-Process -FilePath $installer -ArgumentList $installOptions -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw "Setup exited with code $($install.ExitCode)." }
+
+          $editor = Join-Path $destination 'persstudio.exe'
           $bytes = [IO.File]::ReadAllBytes($editor)
           $peHeader = [BitConverter]::ToInt32($bytes, 0x3c)
           if ([BitConverter]::ToUInt16($bytes, $peHeader + 24 + 68) -ne 2) {
             throw 'PersStudio must use the Windows GUI subsystem.'
+          }
+          if ((Get-FileHash $editor).Hash -ne (Get-FileHash 'target/release/persstudio.exe').Hash -or
+              (Get-FileHash (Join-Path $destination 'LICENSE')).Hash -ne (Get-FileHash 'LICENSE').Hash) {
+            throw 'The installed editor or license differs from the packaged source.'
+          }
+          $desktop = Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'PersStudio.lnk'
+          $startMenu = Join-Path ([Environment]::GetFolderPath('Programs')) 'PersStudio.lnk'
+          $shell = New-Object -ComObject WScript.Shell
+          foreach ($shortcut in @($desktop, $startMenu)) {
+            if (!(Test-Path -LiteralPath $shortcut -PathType Leaf) -or $shell.CreateShortcut($shortcut).TargetPath -ne $editor) {
+              throw "Missing or invalid shortcut: $shortcut"
+            }
+          }
+          $uninstaller = Join-Path $destination 'unins000.exe'
+          $uninstall = Start-Process -FilePath $uninstaller -ArgumentList $options -Wait -PassThru
+          if ($uninstall.ExitCode -ne 0 -or (Test-Path $editor) -or (Test-Path $desktop) -or (Test-Path $startMenu)) {
+            throw 'Uninstall did not remove the editor and its shortcuts.'
           }
       - uses: actions/upload-artifact@v7
         with:

@@ -7,7 +7,7 @@ PersStudio is a native Rust code editor for C, C++, Python, PHP, and Rust. Open 
 Download the x86-64 build for your system from [GitHub Releases](https://github.com/PersOS-Projects/PersStudio/releases). Releases include checksums in `SHA256SUMS.txt`.
 
 - **Arch Linux / PersOS:** Run `sudo pacman -U ./persstudio-<version>-1-x86_64.pkg.tar.zst`, using the actual filename of the downloaded package. Launch PersStudio from your desktop menu or with `persstudio`.
-- **Windows:** Extract and open `persstudio.exe` from the portable ZIP.
+- **Windows:** Extract the ZIP and open `PersStudioInstaller.exe`. Accept the MIT license, choose where to install, and select any shortcut options you want. Setup adds PersStudio to the Start menu and can show the steps for pinning it to the taskbar.
 
 ## Build and launch
 

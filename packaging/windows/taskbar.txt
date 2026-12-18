@@ -1,0 +1,5 @@
+Pin PersStudio to your taskbar
+
+1. Finish setup and open PersStudio.
+2. Right-click the PersStudio icon on the Windows taskbar.
+3. Select Pin to taskbar.
