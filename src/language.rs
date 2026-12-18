@@ -13,10 +13,242 @@ pub enum Language {
     Yaml,
     Toml,
     Properties,
+    Extra(&'static ExtraLanguage),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ExtraLanguage {
+    name: &'static str,
+    tag: &'static str,
+    extensions: &'static [&'static str],
+    filenames: &'static [&'static str],
+    syntax: &'static str,
+    starter: &'static str,
+}
+
+const EXTRA: &[ExtraLanguage] = &[
+    ExtraLanguage::new(
+        "Bash / Shell",
+        "SH",
+        &["sh", "bash", "zsh"],
+        "Bourne Again Shell (bash)",
+        "#!/usr/bin/env bash\nprintf '%s\\n' 'Hello from PersStudio!'\n",
+    )
+    .with_filenames(&[".bashrc", ".bash_profile", ".zshrc", ".profile"]),
+    ExtraLanguage::new(
+        "C#",
+        "C#",
+        &["cs"],
+        "C#",
+        "Console.WriteLine(\"Hello from PersStudio!\");\n",
+    ),
+    ExtraLanguage::new(
+        "CSS",
+        "CSS",
+        &["css"],
+        "CSS",
+        "body {\n    color: #233831;\n}\n",
+    ),
+    ExtraLanguage::new(
+        "Dart",
+        "DT",
+        &["dart"],
+        "Dart",
+        "void main() {\n  print('Hello from PersStudio!');\n}\n",
+    ),
+    ExtraLanguage::new(
+        "Dockerfile",
+        "DKR",
+        &["dockerfile", "containerfile"],
+        "Dockerfile",
+        "FROM scratch\n",
+    )
+    .with_filenames(&["Dockerfile", "Containerfile"]),
+    ExtraLanguage::new(
+        "Fish",
+        "FSH",
+        &["fish"],
+        "Fish",
+        "echo 'Hello from PersStudio!'\n",
+    ),
+    ExtraLanguage::new(
+        "Go",
+        "GO",
+        &["go"],
+        "Go",
+        "package main\n\nimport \"fmt\"\n\nfunc main() {\n\tfmt.Println(\"Hello from PersStudio!\")\n}\n",
+    ),
+    ExtraLanguage::new(
+        "HTML",
+        "HTM",
+        &["html", "htm"],
+        "HTML",
+        "<!doctype html>\n<html lang=\"en\">\n    <meta charset=\"utf-8\">\n    <title>PersStudio</title>\n    <h1>Hello from PersStudio!</h1>\n</html>\n",
+    ),
+    ExtraLanguage::new(
+        "INI",
+        "INI",
+        &["ini", "cfg"],
+        "INI",
+        "[settings]\nenabled=true\n",
+    ),
+    ExtraLanguage::new(
+        "Java",
+        "JV",
+        &["java"],
+        "Java",
+        "class Main {\n    public static void main(String[] args) {\n        System.out.println(\"Hello from PersStudio!\");\n    }\n}\n",
+    ),
+    ExtraLanguage::new(
+        "JavaScript",
+        "JS",
+        &["js", "mjs", "cjs"],
+        "JavaScript",
+        "console.log('Hello from PersStudio!');\n",
+    ),
+    ExtraLanguage::new(
+        "JSX",
+        "JSX",
+        &["jsx"],
+        "TypeScriptReact",
+        "export default function App() {\n    return <h1>Hello from PersStudio!</h1>;\n}\n",
+    ),
+    ExtraLanguage::new(
+        "Kotlin",
+        "KT",
+        &["kt", "kts"],
+        "Kotlin",
+        "fun main() {\n    println(\"Hello from PersStudio!\")\n}\n",
+    ),
+    ExtraLanguage::new(
+        "Lua",
+        "LUA",
+        &["lua"],
+        "Lua",
+        "print('Hello from PersStudio!')\n",
+    ),
+    ExtraLanguage::new(
+        "Makefile",
+        "MK",
+        &["mk", "mak", "makefile"],
+        "Makefile",
+        ".PHONY: all\nall:\n\t@echo 'Hello from PersStudio!'\n",
+    )
+    .with_filenames(&["Makefile", "GNUmakefile"]),
+    ExtraLanguage::new(
+        "Markdown",
+        "MD",
+        &["md", "markdown", "mdown"],
+        "Markdown",
+        "# Hello from PersStudio!\n",
+    ),
+    ExtraLanguage::new(
+        "Ruby",
+        "RB",
+        &["rb", "rake", "gemspec"],
+        "Ruby",
+        "puts 'Hello from PersStudio!'\n",
+    )
+    .with_filenames(&["Gemfile", "Rakefile"]),
+    ExtraLanguage::new(
+        "SCSS",
+        "SCS",
+        &["scss"],
+        "SCSS",
+        "$ink: #233831;\n\nbody { color: $ink; }\n",
+    ),
+    ExtraLanguage::new(
+        "SQL",
+        "SQL",
+        &["sql"],
+        "SQL",
+        "SELECT 'Hello from PersStudio!' AS greeting;\n",
+    ),
+    ExtraLanguage::new(
+        "Svelte",
+        "SV",
+        &["svelte"],
+        "Svelte",
+        "<script>\n    const greeting = 'Hello from PersStudio!';\n</script>\n\n<h1>{greeting}</h1>\n",
+    ),
+    ExtraLanguage::new(
+        "Swift",
+        "SW",
+        &["swift"],
+        "Swift",
+        "print(\"Hello from PersStudio!\")\n",
+    ),
+    ExtraLanguage::new(
+        "TSX",
+        "TSX",
+        &["tsx"],
+        "TypeScriptReact",
+        "export default function App() {\n    return <h1>Hello from PersStudio!</h1>;\n}\n",
+    ),
+    ExtraLanguage::new(
+        "TypeScript",
+        "TS",
+        &["ts", "mts", "cts"],
+        "TypeScript",
+        "const greeting: string = 'Hello from PersStudio!';\nconsole.log(greeting);\n",
+    ),
+    ExtraLanguage::new(
+        "Vue",
+        "VUE",
+        &["vue"],
+        "Vue Component",
+        "<template>\n    <h1>Hello from PersStudio!</h1>\n</template>\n",
+    ),
+    ExtraLanguage::new(
+        "XML",
+        "XML",
+        &["xml", "xsd", "xsl", "xslt", "xhtml", "svg"],
+        "XML",
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<message>Hello from PersStudio!</message>\n",
+    ),
+    ExtraLanguage::new(
+        "Zig",
+        "ZIG",
+        &["zig"],
+        "Zig",
+        "const std = @import(\"std\");\n\npub fn main() void {\n    std.debug.print(\"Hello from PersStudio!\\n\", .{});\n}\n",
+    ),
+];
+
+impl ExtraLanguage {
+    const fn new(
+        name: &'static str,
+        tag: &'static str,
+        extensions: &'static [&'static str],
+        syntax: &'static str,
+        starter: &'static str,
+    ) -> Self {
+        Self {
+            name,
+            tag,
+            extensions,
+            filenames: &[],
+            syntax,
+            starter,
+        }
+    }
+
+    const fn with_filenames(mut self, filenames: &'static [&'static str]) -> Self {
+        self.filenames = filenames;
+        self
+    }
+
+    pub fn syntax(&self) -> &'static str {
+        self.syntax
+    }
+
+    pub fn tag(&self) -> &'static str {
+        self.tag
+    }
 }
 
 impl Language {
-    pub const ALL: [Self; 10] = [
+    const CORE: [Self; 10] = [
         Self::Plain,
         Self::C,
         Self::Cpp,
@@ -30,25 +262,40 @@ impl Language {
     ];
     pub const RUNNABLE: [Self; 5] = [Self::C, Self::Cpp, Self::Python, Self::Php, Self::Rust];
 
+    pub fn all() -> impl Iterator<Item = Self> {
+        Self::CORE.into_iter().chain(EXTRA.iter().map(Self::Extra))
+    }
+
     pub fn is_runnable(self) -> bool {
         Self::RUNNABLE.contains(&self)
     }
 
     pub fn from_path(path: &Path) -> Self {
-        match path.extension().and_then(|ext| ext.to_str()) {
-            Some("c" | "h") => Self::C,
-            Some("cpp" | "cc" | "cxx" | "hpp" | "hh" | "hxx" | "ipp" | "inl" | "C" | "H") => {
-                Self::Cpp
-            }
-            Some("py" | "pyw" | "pyi") => Self::Python,
-            Some("php" | "phtml" | "php5" | "php7" | "php8") => Self::Php,
-            Some("rs") => Self::Rust,
-            Some("json" | "mcmeta") => Self::Json,
-            Some("yaml" | "yml") => Self::Yaml,
-            Some("toml") => Self::Toml,
-            Some("properties") => Self::Properties,
-            _ => Self::Plain,
+        let filename = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or_default();
+        if let Some(extra) = EXTRA.iter().find(|mode| {
+            mode.filenames
+                .iter()
+                .any(|name| name.eq_ignore_ascii_case(filename))
+        }) {
+            return Self::Extra(extra);
         }
+        let extension = path
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .unwrap_or_default();
+        if matches!(extension, "C" | "H") {
+            return Self::Cpp;
+        }
+        Self::all()
+            .find(|mode| {
+                mode.extensions()
+                    .iter()
+                    .any(|ext| ext.eq_ignore_ascii_case(extension))
+            })
+            .unwrap_or_default()
     }
 
     pub fn name(self) -> &'static str {
@@ -63,21 +310,27 @@ impl Language {
             Self::Yaml => "YAML",
             Self::Toml => "TOML",
             Self::Properties => "Properties",
+            Self::Extra(extra) => extra.name,
         }
     }
 
     pub fn extension(self) -> &'static str {
+        self.extensions()[0]
+    }
+
+    fn extensions(self) -> &'static [&'static str] {
         match self {
-            Self::Plain => "txt",
-            Self::C => "c",
-            Self::Cpp => "cpp",
-            Self::Python => "py",
-            Self::Php => "php",
-            Self::Rust => "rs",
-            Self::Json => "json",
-            Self::Yaml => "yaml",
-            Self::Toml => "toml",
-            Self::Properties => "properties",
+            Self::Plain => &["txt"],
+            Self::C => &["c", "h"],
+            Self::Cpp => &["cpp", "cc", "cxx", "hpp", "hh", "hxx", "ipp", "inl"],
+            Self::Python => &["py", "pyw", "pyi"],
+            Self::Php => &["php", "phtml", "php5", "php7", "php8"],
+            Self::Rust => &["rs"],
+            Self::Json => &["json", "mcmeta"],
+            Self::Yaml => &["yaml", "yml"],
+            Self::Toml => &["toml"],
+            Self::Properties => &["properties"],
+            Self::Extra(extra) => extra.extensions,
         }
     }
 
@@ -99,12 +352,13 @@ impl Language {
             Self::Yaml => "# YAML configuration\n",
             Self::Toml => "# TOML configuration\n",
             Self::Properties => "# Server properties\n",
+            Self::Extra(extra) => extra.starter,
         }
     }
 
     fn vocabulary(self) -> &'static str {
         match self {
-            Self::Plain | Self::Properties => "",
+            Self::Plain | Self::Properties | Self::Extra(_) => "",
             Self::Json | Self::Yaml => "true false null",
             Self::Toml => "true false",
             Self::C => {
@@ -127,7 +381,12 @@ impl Language {
 
     fn snippets(self) -> &'static [(&'static str, &'static str)] {
         match self {
-            Self::Plain | Self::Json | Self::Yaml | Self::Toml | Self::Properties => &[],
+            Self::Plain
+            | Self::Json
+            | Self::Yaml
+            | Self::Toml
+            | Self::Properties
+            | Self::Extra(_) => &[],
             Self::C => &[
                 ("main", "int main(void) {\n    $0\n    return 0;\n}"),
                 ("printf", "printf($0);"),
@@ -264,6 +523,34 @@ pub fn apply_suggestion(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn detects_language_from_extensions_and_special_filenames() {
+        for (file, name) in [
+            ("main.C", "C++"),
+            ("main.CPP", "C++"),
+            ("library.mjs", "JavaScript"),
+            ("widget.TSX", "TSX"),
+            ("module.cts", "TypeScript"),
+            ("Dockerfile", "Dockerfile"),
+            ("GNUmakefile", "Makefile"),
+            (".zshrc", "Bash / Shell"),
+            ("package.unknown", "Plain Text"),
+        ] {
+            assert_eq!(Language::from_path(Path::new(file)).name(), name, "{file}");
+        }
+    }
+
+    #[test]
+    fn open_with_extensions_match_the_editors_language_catalog() {
+        let detected: BTreeSet<_> = Language::all()
+            .flat_map(|language| language.extensions().iter().copied())
+            .collect();
+        let registered: BTreeSet<_> = include_str!("../packaging/windows/open-with-extensions.txt")
+            .lines()
+            .collect();
+        assert_eq!(registered, detected);
+    }
 
     #[test]
     fn completion_uses_character_offsets_and_replaces_the_whole_identifier() {

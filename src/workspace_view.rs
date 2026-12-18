@@ -248,7 +248,7 @@ fn symbols(document: &Document) -> Vec<(usize, &str)> {
         Language::Php => &*PHP,
         Language::C | Language::Cpp => &*C,
         Language::Json | Language::Yaml | Language::Toml | Language::Properties => &*CONFIG,
-        Language::Plain => return Vec::new(),
+        Language::Plain | Language::Extra(_) => return Vec::new(),
     };
     document
         .text

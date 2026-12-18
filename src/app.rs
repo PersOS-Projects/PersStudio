@@ -479,12 +479,16 @@ impl Studio {
                             ui.close();
                         }
                         ui.menu_button("New From Template", |ui| {
-                            for language in Language::ALL.into_iter().skip(1) {
-                                if ui.button(language.name()).clicked() {
-                                    self.new_document(language);
-                                    ui.close_kind(egui::UiKind::Menu);
-                                }
-                            }
+                            egui::ScrollArea::vertical()
+                                .max_height(280.0)
+                                .show(ui, |ui| {
+                                    for language in Language::all().skip(1) {
+                                        if ui.button(language.name()).clicked() {
+                                            self.new_document(language);
+                                            ui.close_kind(egui::UiKind::Menu);
+                                        }
+                                    }
+                                });
                         });
                         if ui.button("Open File…").clicked() {
                             self.open_file();
@@ -661,18 +665,22 @@ impl Studio {
                                     .size(12.0)
                                     .color(theme::ACCENT),
                                 |ui| {
-                                    for language in Language::ALL {
-                                        if ui
-                                            .selectable_label(
-                                                language == doc.language,
-                                                language.name(),
-                                            )
-                                            .clicked()
-                                        {
-                                            doc.language = language;
-                                            ui.close();
-                                        }
-                                    }
+                                    egui::ScrollArea::vertical()
+                                        .max_height(280.0)
+                                        .show(ui, |ui| {
+                                            for language in Language::all() {
+                                                if ui
+                                                    .selectable_label(
+                                                        language == doc.language,
+                                                        language.name(),
+                                                    )
+                                                    .clicked()
+                                                {
+                                                    doc.language = language;
+                                                    ui.close();
+                                                }
+                                            }
+                                        });
                                 },
                             )
                             .response
@@ -1610,5 +1618,28 @@ fn tree(
                 *open = Some(entry.path);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn startup_opens_file_arguments_with_spaces_and_unicode() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("نمونه component.TSX");
+        let text = "export const Card = () => <div>PersStudio</div>;\n";
+        fs::write(&file, text).unwrap();
+        let studio = Studio::new(&Context::default(), [file.clone(), file.clone()]);
+        assert_eq!(studio.documents.len(), 1);
+        let document = &studio.documents[studio.selected_index().unwrap()];
+        assert_eq!(document.name(), "نمونه component.TSX");
+        assert_eq!(
+            document.path.as_deref(),
+            Some(fs::canonicalize(file).unwrap().as_path())
+        );
+        assert_eq!(document.language.name(), "TSX");
+        assert_eq!(document.text, text);
     }
 }

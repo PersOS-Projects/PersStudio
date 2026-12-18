@@ -1,13 +1,13 @@
 # PersStudio
 
-PersStudio is a native Rust code editor for C, C++, Python, PHP, and Rust. Open a project folder to browse its files, edit in tabs, and use the built-in terminal without leaving the editor. It also highlights JSON, YAML, TOML, and Java `.properties` files.
+PersStudio is a native Rust code editor with a project explorer, tabbed editing, and a built-in terminal. It highlights 35 languages and formats, including Rust, C, C++, Python, PHP, JavaScript, TypeScript, HTML, CSS, Java, Kotlin, C#, Go, Lua, Markdown, SQL, and Dockerfiles.
 
 ## Install
 
 Download the x86-64 build for your system from [GitHub Releases](https://github.com/PersOS-Projects/PersStudio/releases). Releases include checksums in `SHA256SUMS.txt`.
 
 - **Arch Linux / PersOS:** Run `sudo pacman -U ./persstudio-<version>-1-x86_64.pkg.tar.zst`, using the actual filename of the downloaded package. Launch PersStudio from your desktop menu or with `persstudio`.
-- **Windows:** Extract the ZIP and open `PersStudioInstaller.exe`. Accept the MIT license, choose where to install, and select any shortcut options you want. Setup adds PersStudio to the Start menu and can show the steps for pinning it to the taskbar.
+- **Windows:** Extract the ZIP and open `PersStudioInstaller.exe`. Accept the MIT license, choose where to install, and select any shortcut options you want. After setup, right-click a supported file and choose **Open with → PersStudio**. Windows may show it under **Choose another app**.
 
 ## Build and launch
 
@@ -23,7 +23,7 @@ You can also open a folder or file at launch with `cargo run --locked --release 
 
 - **Quick Open** searches file names and paths in the current workspace. Click the command bar or press `Ctrl+P`, then choose a result with the arrow keys and Enter. Click a folder in the breadcrumbs to open a sibling file.
 - The activity rail opens the Explorer, Find, Git Changes, and terminal. The Explorer’s **Outline** jumps to detected symbols in the active file.
-- PersStudio detects syntax from the filename. Use the language picker in the status bar to set it manually. The welcome screen includes one starter file per language.
+- PersStudio detects syntax from the filename. Use the language picker in the status bar to set it manually, or choose **File → New From Template** to start with a sample.
 - Type at least two characters to see completions. Suggestions include keywords, snippets, and identifiers from open files of the same language. Use **↑** and **↓** to select a suggestion and **Tab** to insert it. **Tab** indents when there is no suggestion.
 - Click or drag the minimap to explore a long file. Toggle it from **View → Minimap**. The editor highlights the current line.
 - Use **Find** or **Replace** to search the current file. Toggle `Aa` to match case or `.*` to use regular expressions. In regex mode, `$1` in a replacement refers to the first captured group.

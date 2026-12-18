@@ -385,6 +385,7 @@ pub fn language_color(language: crate::language::Language) -> Color32 {
         Language::Yaml => Color32::from_rgb(205, 157, 223),
         Language::Toml => Color32::from_rgb(227, 168, 129),
         Language::Properties => Color32::from_rgb(138, 197, 194),
+        Language::Extra(_) => ACCENT,
     }
 }
 
@@ -401,6 +402,7 @@ pub fn language_tag(ui: &Ui, rect: Rect, language: crate::language::Language) {
         Language::Yaml => "YML",
         Language::Toml => "TML",
         Language::Properties => "CFG",
+        Language::Extra(extra) => extra.tag(),
     };
     let color = language_color(language);
     ui.painter()

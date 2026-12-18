@@ -39,4 +39,5 @@ package() {
     install -Dm644 assets/persstudio.png "$pkgdir/usr/share/icons/hicolor/256x256/apps/persstudio.png"
     install -Dm644 README.md "$pkgdir/usr/share/doc/persstudio/README.md"
     install -Dm644 LICENSE "$pkgdir/usr/share/licenses/persstudio/LICENSE"
+    install -Dm644 packaging/syntax-licenses.md "$pkgdir/usr/share/licenses/persstudio/syntax-licenses.md"
 }

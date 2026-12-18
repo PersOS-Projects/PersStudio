@@ -6,7 +6,11 @@ use eframe::egui::{
     text::{CCursor, CCursorRange, LayoutJob, TextFormat},
     text_edit::TextEditState,
 };
-use syntect::{highlighting::ThemeSet, parsing::SyntaxSet, util::LinesWithEndings};
+use syntect::{
+    highlighting::ThemeSet,
+    parsing::{SyntaxReference, SyntaxSet},
+    util::LinesWithEndings,
+};
 
 use crate::{
     editor_search::{Action, Search},
@@ -19,6 +23,7 @@ const PADDING: f32 = 12.0;
 
 struct Highlighting {
     syntaxes: SyntaxSet,
+    extra_syntaxes: SyntaxSet,
     theme: syntect::highlighting::Theme,
     cache: Option<(Language, String, Arc<egui::Galley>)>,
 }
@@ -37,6 +42,7 @@ impl Default for Highlighting {
         );
         Self {
             syntaxes: syntaxes.build(),
+            extra_syntaxes: two_face::syntax::extra_newlines(),
             theme: themes
                 .remove("base16-ocean.dark")
                 .expect("bundled syntax theme"),
@@ -46,6 +52,19 @@ impl Default for Highlighting {
 }
 
 impl Highlighting {
+    fn grammar(&self, language: Language) -> (&SyntaxSet, Option<&SyntaxReference>) {
+        match language {
+            Language::Extra(extra) => (
+                &self.extra_syntaxes,
+                self.extra_syntaxes.find_syntax_by_name(extra.syntax()),
+            ),
+            _ => (
+                &self.syntaxes,
+                self.syntaxes.find_syntax_by_extension(language.extension()),
+            ),
+        }
+    }
+
     fn layout(
         &mut self,
         ui: &Ui,
@@ -60,13 +79,13 @@ impl Highlighting {
             return Arc::clone(galley);
         }
         let mut job = LayoutJob::default();
-        let syntax = self.syntaxes.find_syntax_by_extension(language.extension());
+        let (syntaxes, syntax) = self.grammar(language);
         if let Some(syntax) =
             syntax.filter(|_| language != Language::Plain && text.len() <= 256 * 1024)
         {
             let mut highlighter = syntect::easy::HighlightLines::new(syntax, &self.theme);
             for line in LinesWithEndings::from(text) {
-                match highlighter.highlight_line(line, &self.syntaxes) {
+                match highlighter.highlight_line(line, syntaxes) {
                     Ok(spans) => {
                         for (style, part) in spans {
                             let mut token = format.clone();
@@ -638,27 +657,32 @@ mod tests {
     use super::*;
 
     #[test]
-    fn config_languages_have_working_syntax_grammars() {
+    fn bundled_languages_have_working_syntax_grammars() {
         let highlighting = Highlighting::default();
-        for (language, sample) in [
-            (Language::Php, "<?php echo true;\n"),
-            (Language::Json, "{\"enabled\": true}\n"),
-            (Language::Yaml, "enabled: true\n"),
-            (Language::Toml, "enabled = true\n"),
-            (Language::Properties, "server-port=25565\n"),
-        ] {
-            let syntax = highlighting
-                .syntaxes
-                .find_syntax_by_extension(language.extension())
-                .unwrap();
+        for language in Language::all().filter(|&language| language != Language::Plain) {
+            let (syntaxes, syntax) = highlighting.grammar(language);
+            let syntax = syntax.unwrap_or_else(|| panic!("missing {} grammar", language.name()));
             let mut parser = syntect::easy::HighlightLines::new(syntax, &highlighting.theme);
-            let tokens = parser
-                .highlight_line(sample, &highlighting.syntaxes)
-                .unwrap();
+            let mut colors = std::collections::BTreeSet::new();
+            let sample = match language.name() {
+                "JSON" => "{\"enabled\": true}\n",
+                "YAML" => "enabled: true\n",
+                "TOML" => "enabled = true\n",
+                "Properties" => "server-port=25565\n",
+                "Markdown" => "# Example\n\nNormal and **bold**\n",
+                _ => language.starter(),
+            };
+            for line in LinesWithEndings::from(sample) {
+                let tokens = parser
+                    .highlight_line(line, syntaxes)
+                    .unwrap_or_else(|error| panic!("{}: {error}", language.name()));
+                colors.extend(tokens.into_iter().map(|(style, _)| {
+                    let color = style.foreground;
+                    (color.r, color.g, color.b)
+                }));
+            }
             assert!(
-                tokens
-                    .windows(2)
-                    .any(|pair| pair[0].0.foreground != pair[1].0.foreground),
+                colors.len() > 1,
                 "{} did not apply any syntax colors",
                 language.name()
             );

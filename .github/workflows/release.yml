@@ -115,7 +115,7 @@ jobs:
         run: |
           rustup toolchain install stable-x86_64-pc-windows-msvc --profile minimal --no-self-update
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Test the Windows editor and terminal startup
+      - name: Test the Windows editor, file opening, and terminal
         timeout-minutes: 8
         run: cargo +stable-x86_64-pc-windows-msvc test --locked -- --nocapture
       - name: Build Windows x64
@@ -142,6 +142,8 @@ jobs:
           $installer = $entries[0].FullName
           $options = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART')
           $installOptions = $options + @('/TASKS=desktopicon', ('/DIR="' + $destination + '"'))
+          $textChoice = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\.txt\UserChoice'
+          $previousTextApp = Get-ItemPropertyValue -Path $textChoice -Name ProgId -ErrorAction SilentlyContinue
           $install = Start-Process -FilePath $installer -ArgumentList $installOptions -Wait -PassThru
           if ($install.ExitCode -ne 0) { throw "Setup exited with code $($install.ExitCode)." }
 
@@ -163,10 +165,54 @@ jobs:
               throw "Missing or invalid shortcut: $shortcut"
             }
           }
+
+          $classes = 'HKCU:\Software\Classes'
+          $progId = 'PersStudio.SourceFile'
+          $application = "$classes\Applications\persstudio.exe"
+          $registeredCommand = '"' + $editor + '" "%1"'
+          if ((Get-Item -LiteralPath "$application\shell\open\command").GetValue('') -ne $registeredCommand) {
+            throw 'Windows Open with is missing the quoted PersStudio application command.'
+          }
+          $extensions = Get-Content -LiteralPath 'packaging/windows/open-with-extensions.txt'
+          foreach ($extension in $extensions) {
+            $openWith = Get-Item -LiteralPath "$classes\.$extension\OpenWithProgids"
+            if ($openWith.GetValueNames() -notcontains $progId) {
+              throw "PersStudio is missing from Open with for .$extension."
+            }
+          }
+          $currentTextApp = Get-ItemPropertyValue -Path $textChoice -Name ProgId -ErrorAction SilentlyContinue
+          if ($currentTextApp -ne $previousTextApp) { throw 'Setup changed the default text editor.' }
+
+          Add-Type @'
+          using System.Runtime.InteropServices;
+          using System.Text;
+          public static class PersStudioShell {
+              [DllImport("Shlwapi.dll", CharSet = CharSet.Unicode)]
+              public static extern int AssocQueryString(uint flags, uint kind, string association,
+                  string verb, StringBuilder output, ref uint length);
+          }
+          '@
+          $length = [uint32] 2048
+          $shellCommand = [System.Text.StringBuilder]::new($length)
+          # ASSOCF_INIT_FIXED_PROGID and ASSOCSTR_COMMAND query the installed Open with handler.
+          $resolved = [PersStudioShell]::AssocQueryString(0x800, 1, $progId, 'open', $shellCommand, [ref]$length)
+          if ($resolved -ne 0 -or $shellCommand.ToString() -ne $registeredCommand) {
+            throw "Windows did not resolve the PersStudio association: $resolved, $shellCommand"
+          }
+
           $uninstaller = Join-Path $destination 'unins000.exe'
           $uninstall = Start-Process -FilePath $uninstaller -ArgumentList $options -Wait -PassThru
           if ($uninstall.ExitCode -ne 0 -or (Test-Path $editor) -or (Test-Path $desktop) -or (Test-Path $startMenu)) {
             throw 'Uninstall did not remove the editor and its shortcuts.'
+          }
+          if ((Test-Path -LiteralPath "$classes\$progId") -or (Test-Path -LiteralPath $application)) {
+            throw 'Uninstall left PersStudio registered with Windows.'
+          }
+          foreach ($extension in $extensions) {
+            $openWith = Get-Item -LiteralPath "$classes\.$extension\OpenWithProgids" -ErrorAction SilentlyContinue
+            if ($openWith -and $openWith.GetValueNames() -contains $progId) {
+              throw "Uninstall left PersStudio in Open with for .$extension."
+            }
           }
       - uses: actions/upload-artifact@v7
         with:
