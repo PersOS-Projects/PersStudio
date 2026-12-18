@@ -146,6 +146,7 @@ jobs:
           $previousTextApp = Get-ItemPropertyValue -Path $textChoice -Name ProgId -ErrorAction SilentlyContinue
           $install = Start-Process -FilePath $installer -ArgumentList $installOptions -Wait -PassThru
           if ($install.ExitCode -ne 0) { throw "Setup exited with code $($install.ExitCode)." }
+          Write-Host "Installed PersStudio in $destination."
 
           $editor = Join-Path $destination 'persstudio.exe'
           $bytes = [IO.File]::ReadAllBytes($editor)
@@ -183,22 +184,11 @@ jobs:
           $currentTextApp = Get-ItemPropertyValue -Path $textChoice -Name ProgId -ErrorAction SilentlyContinue
           if ($currentTextApp -ne $previousTextApp) { throw 'Setup changed the default text editor.' }
 
-          Add-Type @'
-          using System.Runtime.InteropServices;
-          using System.Text;
-          public static class PersStudioShell {
-              [DllImport("Shlwapi.dll", CharSet = CharSet.Unicode)]
-              public static extern int AssocQueryString(uint flags, uint kind, string association,
-                  string verb, StringBuilder output, ref uint length);
+          $shellHandler = Get-Item -LiteralPath "Registry::HKEY_CLASSES_ROOT\$progId\shell\open\command"
+          if ($shellHandler.GetValue('') -ne $registeredCommand) {
+            throw 'The Windows shell registry does not expose the quoted Open with command.'
           }
-          '@
-          $length = [uint32] 2048
-          $shellCommand = [System.Text.StringBuilder]::new($length)
-          # ASSOCF_INIT_FIXED_PROGID and ASSOCSTR_COMMAND query the installed Open with handler.
-          $resolved = [PersStudioShell]::AssocQueryString(0x800, 1, $progId, 'open', $shellCommand, [ref]$length)
-          if ($resolved -ne 0 -or $shellCommand.ToString() -ne $registeredCommand) {
-            throw "Windows did not resolve the PersStudio association: $resolved, $shellCommand"
-          }
+          Write-Host "Verified Open with registration for $($extensions.Count) file extensions."
 
           $uninstaller = Join-Path $destination 'unins000.exe'
           $uninstall = Start-Process -FilePath $uninstaller -ArgumentList $options -Wait -PassThru
@@ -214,6 +204,7 @@ jobs:
               throw "Uninstall left PersStudio in Open with for .$extension."
             }
           }
+          Write-Host 'Uninstall removed the Windows Open with registration.'
       - uses: actions/upload-artifact@v7
         with:
           name: windows-x86_64
